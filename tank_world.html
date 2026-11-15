@@ -1,0 +1,1249 @@
+<!--
+  坦克世界 3D - 网页版（单文件，无任何依赖）
+  本地游玩：直接双击本文件，或运行
+      cd PythonStudy && python3 -m http.server 8000
+    然后打开 http://localhost:8000/tank_world.html
+  发布成网站：把本文件改名为 index.html，上传到任意静态托管
+  （GitHub Pages / Netlify / Vercel / 自己的服务器）即可。
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>坦克世界 3D / Tank World 3D</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #0c1512;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  #game {
+    display: block;
+    width: min(100vw, calc(100vh * 1180 / 760), 1180px);
+    height: auto;
+    background: #86b8dc;
+    border-radius: 8px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .6);
+    outline: none;
+    touch-action: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="1180" height="760" tabindex="0"
+        aria-label="坦克世界 3D：W/S 驾驶，A/D 转向，空格开火，F 飞行，T 自动战斗"></canvas>
+<script>
+(() => {
+  "use strict";
+
+  // ------------------------------------------------------------------
+  // Constants (same values as tank_world.py)
+  // ------------------------------------------------------------------
+  const WIDTH = 1180;
+  const HEIGHT = 760;
+  const WORLD_LIMIT = 23.0;
+  const NEAR_PLANE = 0.18;
+  const FOCAL_LENGTH = 760.0;
+
+  const PLAYER_SPEED = 7.0;
+  const PLAYER_TURN_SPEED = 2.25;
+  const TURRET_TURN_SPEED = 2.7;
+  const PLAYER_RELOAD = 0.0;
+  const ENEMY_RELOAD = 1.45;
+  const BULLET_SPEED = 18.0;
+  const FLY_SPEED = 7.0;
+  const FLY_MAX_ALT = 14.0;
+  const FLY_TURRET_TURN_SPEED = 4.2;
+  const FLY_AIM_TOLERANCE = 0.12;
+
+  const AUTO_AIM_TOLERANCE = FLY_AIM_TOLERANCE;
+  const AUTO_FIRE_RANGE = 26.0;
+  const AUTO_DODGE_SPEED = 9.0;
+  const AUTO_DODGE_RANGE = 12.0;
+  const AUTO_DODGE_MARGIN = 0.55;
+  const AUTO_DODGE_HORIZON = 0.9;
+
+  const FONT_SANS = '"Helvetica Neue", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
+  const FONT_MONO = '"Courier New", Courier, monospace';
+
+  // ------------------------------------------------------------------
+  // Math / color helpers
+  // ------------------------------------------------------------------
+  const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+
+  function angleDelta(target, current) {
+    const twoPi = Math.PI * 2;
+    return ((target - current + Math.PI) % twoPi + twoPi) % twoPi - Math.PI;
+  }
+
+  function turnToward(current, target, maximum) {
+    return current + clamp(angleDelta(target, current), -maximum, maximum);
+  }
+
+  const forward = (yaw) => [Math.sin(yaw), Math.cos(yaw)];
+
+  function rotateLocal(x, z, yaw) {
+    const cosine = Math.cos(yaw);
+    const sine = Math.sin(yaw);
+    return [x * cosine + z * sine, -x * sine + z * cosine];
+  }
+
+  const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
+  function cross3(a, b) {
+    return [
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0],
+    ];
+  }
+
+  function normalize3(v) {
+    const length = Math.sqrt(dot3(v, v));
+    if (length < 1e-9) return [0, 0, 1];
+    return [v[0] / length, v[1] / length, v[2] / length];
+  }
+
+  const channel = (v) => Math.max(0, Math.min(255, Math.floor(v)));
+
+  function hexToRgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function rgbToHex(r, g, b) {
+    return "#" + [r, g, b].map((v) => channel(v).toString(16).padStart(2, "0")).join("");
+  }
+
+  function shade(hex, factor) {
+    const [r, g, b] = hexToRgb(hex);
+    return rgbToHex(r * factor, g * factor, b * factor);
+  }
+
+  function lighten(hex, amount) {
+    const [r, g, b] = hexToRgb(hex);
+    return rgbToHex(
+      r + (255 - r) * amount,
+      g + (255 - g) * amount,
+      b + (255 - b) * amount,
+    );
+  }
+
+  function hsvToRgb(h, s, v) {
+    const i = Math.floor(h * 6);
+    const f = h * 6 - i;
+    const p = v * (1 - s);
+    const q = v * (1 - f * s);
+    const t = v * (1 - (1 - f) * s);
+    let r, g, b;
+    switch (i % 6) {
+      case 0: r = v; g = t; b = p; break;
+      case 1: r = q; g = v; b = p; break;
+      case 2: r = p; g = v; b = t; break;
+      case 3: r = p; g = q; b = v; break;
+      case 4: r = t; g = p; b = v; break;
+      default: r = v; g = p; b = q;
+    }
+    return [r, g, b];
+  }
+
+  function randomBulletColor(owner) {
+    const hue = owner === "player"
+      ? 0.12 + Math.random() * 0.04
+      : Math.random() * 0.045;
+    const saturation = 0.55 + Math.random() * 0.25;
+    const [r, g, b] = hsvToRgb(hue, saturation, 1.0);
+    return rgbToHex(r * 255, g * 255, b * 255);
+  }
+
+  function mapKey(event) {
+    switch (event.code) {
+      case "KeyW": return "w";
+      case "KeyA": return "a";
+      case "KeyS": return "s";
+      case "KeyD": return "d";
+      case "KeyQ": return "q";
+      case "KeyE": return "e";
+      case "KeyF": return "f";
+      case "KeyP": return "p";
+      case "KeyT": return "t";
+      case "KeyR": return "r";
+      case "Space": return "space";
+      case "ArrowLeft": return "left";
+      case "ArrowRight": return "right";
+      case "ArrowUp": return "up";
+      case "ArrowDown": return "down";
+      case "ShiftLeft":
+      case "ShiftRight": return "shift";
+      case "Escape": return "escape";
+      default:
+        return event.key ? event.key.toLowerCase() : "";
+    }
+  }
+
+  const GAME_KEYS = new Set([
+    "w", "a", "s", "d", "q", "e", "f", "p", "t", "r",
+    "left", "right", "up", "down", "space", "shift", "escape",
+  ]);
+
+  // ------------------------------------------------------------------
+  // Game
+  // ------------------------------------------------------------------
+  class TankGame {
+    constructor(canvas) {
+      this.canvas = canvas;
+      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = WIDTH * this.dpr;
+      canvas.height = HEIGHT * this.dpr;
+      this.ctx = canvas.getContext("2d");
+      this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+      this.keys = new Set();
+      this.lastTime = performance.now();
+      this.camera = null;
+
+      this.bindInput();
+      this.resetGame();
+      this.raf = requestAnimationFrame((now) => this.tick(now));
+    }
+
+    // ----------------------------------------------------------------
+    // Input
+    // ----------------------------------------------------------------
+    bindInput() {
+      window.addEventListener("keydown", (event) => this.onKeyDown(event), { passive: false });
+      window.addEventListener("keyup", (event) => this.onKeyUp(event));
+      window.addEventListener("blur", () => this.keys.clear());
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) this.lastTime = performance.now();
+      });
+      this.canvas.addEventListener("pointerdown", () => this.canvas.focus());
+    }
+
+    onKeyDown(event) {
+      const key = mapKey(event);
+      if (!key) return;
+      if (GAME_KEYS.has(key)) event.preventDefault();
+      const firstPress = !this.keys.has(key);
+      this.keys.add(key);
+      if (!firstPress) return;
+
+      if (key === "escape") {
+        if (!this.game_over) this.paused = !this.paused;
+        return;
+      }
+      if (key === "p") {
+        if (!this.game_over) this.paused = !this.paused;
+        return;
+      }
+      if (key === "f") {
+        this.toggleFlight();
+        return;
+      }
+      if (key === "t") {
+        this.toggleAuto();
+        return;
+      }
+      if (key === "r" && this.game_over) {
+        this.resetGame();
+      }
+    }
+
+    onKeyUp(event) {
+      this.keys.delete(mapKey(event));
+    }
+
+    toggleFlight() {
+      if (this.game_over) return;
+      this.player.flying = !this.player.flying;
+      this.message = this.player.flying ? "飞行模式 开启" : "飞行模式 关闭";
+      this.message_timer = 1.4;
+    }
+
+    toggleAuto() {
+      if (this.game_over) return;
+      this.auto_mode = !this.auto_mode;
+      this.auto_target = null;
+      this.message = this.auto_mode
+        ? "自动战斗 开启：自动索敌 / 开火 / 闪避"
+        : "自动战斗 关闭：炮塔与开火交给你";
+      this.message_timer = 1.8;
+    }
+
+    // ----------------------------------------------------------------
+    // Setup
+    // ----------------------------------------------------------------
+    resetGame() {
+      this.player = {
+        x: 0.0,
+        z: -17.0,
+        yaw: 0.0,
+        turret_yaw: 0.0,
+        radius: 0.9,
+        health: 999,
+        max_health: 999,
+        reload: 0.0,
+        flying: false,
+        altitude: 0.0,
+      };
+      this.bullets = [];
+      this.enemies = [];
+      this.particles = [];
+      this.walls = [];
+      this.score = 0;
+      this.wave = 1;
+      this.spawn_timer = 0.4;
+      this.game_over = false;
+      this.paused = false;
+      this.auto_mode = true;
+      this.auto_target = null;
+      this.message = "";
+      this.message_timer = 0.0;
+      this.keys.clear();
+      this.createArena();
+    }
+
+    createArena() {
+      const layout = [
+        [-13.0, -8.0, 5.0, 2.0, 2.2],
+        [8.0, -8.0, 5.0, 2.0, 2.2],
+        [-5.0, -2.0, 2.0, 6.0, 2.8],
+        [5.0, -2.0, 2.0, 6.0, 2.8],
+        [-14.0, 5.0, 5.0, 2.0, 2.0],
+        [9.0, 5.0, 5.0, 2.0, 2.0],
+        [-5.0, 11.0, 4.0, 2.0, 2.5],
+        [3.0, 11.0, 4.0, 2.0, 2.5],
+        [-18.0, 14.0, 2.0, 5.0, 2.0],
+        [16.0, 14.0, 2.0, 5.0, 2.0],
+      ];
+      layout.forEach(([x, z, width, depth, height], index) => {
+        this.walls.push({
+          x, z, w: width, d: depth, h: height, hp: 2,
+          color: index % 2 ? "#9a6940" : "#a97748",
+        });
+      });
+      this.generateGrass();
+    }
+
+    generateGrass() {
+      const palette = ["#4c7a34", "#3f6b2c", "#577f3c", "#355c26", "#487030", "#5a8a40"];
+      this.grass_tufts = [];
+      const spacing = 1.8;
+      for (let coordX = -WORLD_LIMIT; coordX <= WORLD_LIMIT; coordX += spacing) {
+        for (let coordZ = -WORLD_LIMIT; coordZ <= WORLD_LIMIT; coordZ += spacing) {
+          const jitterX = (Math.random() * 2 - 1) * spacing * 0.45;
+          const jitterZ = (Math.random() * 2 - 1) * spacing * 0.45;
+          this.grass_tufts.push({
+            x: clamp(coordX + jitterX, -WORLD_LIMIT, WORLD_LIMIT),
+            z: clamp(coordZ + jitterZ, -WORLD_LIMIT, WORLD_LIMIT),
+            color: palette[Math.floor(Math.random() * palette.length)],
+            size: 0.6 + Math.random() * 0.7,
+          });
+        }
+      }
+    }
+
+    // ----------------------------------------------------------------
+    // Collision / movement
+    // ----------------------------------------------------------------
+    positionClear(x, z, radius) {
+      if (Math.abs(x) > WORLD_LIMIT - radius || Math.abs(z) > WORLD_LIMIT - radius) {
+        return false;
+      }
+      for (const wall of this.walls) {
+        const closestX = clamp(x, wall.x - wall.w / 2, wall.x + wall.w / 2);
+        const closestZ = clamp(z, wall.z - wall.d / 2, wall.z + wall.d / 2);
+        if ((x - closestX) ** 2 + (z - closestZ) ** 2 < radius ** 2) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    moveTank(tank, distance) {
+      const [fx, fz] = forward(tank.yaw);
+      const newX = tank.x + fx * distance;
+      const newZ = tank.z + fz * distance;
+      let moved = false;
+      if (this.positionClear(newX, tank.z, tank.radius)) {
+        tank.x = newX;
+        moved = true;
+      }
+      if (this.positionClear(tank.x, newZ, tank.radius)) {
+        tank.z = newZ;
+        moved = true;
+      }
+      return moved;
+    }
+
+    // ----------------------------------------------------------------
+    // Enemy targeting / spawning
+    // ----------------------------------------------------------------
+    findNearestEnemy(requireClear = false) {
+      const player = this.player;
+      let nearest = null;
+      let nearestDistance = null;
+      for (const enemy of this.enemies) {
+        const distance = Math.hypot(enemy.x - player.x, enemy.z - player.z);
+        if (nearest !== null && distance >= nearestDistance) continue;
+        if (requireClear && !this.lineClear(enemy.x, enemy.z, player.x, player.z)) {
+          continue;
+        }
+        nearest = enemy;
+        nearestDistance = distance;
+      }
+      return nearest;
+    }
+
+    findIncomingBullet() {
+      const player = this.player;
+      let threat = null;
+      let threatTime = null;
+      for (const bullet of this.bullets) {
+        if (bullet.owner !== "enemy") continue;
+        const { vx, vz } = bullet;
+        const speedSquared = vx * vx + vz * vz;
+        if (speedSquared < 1e-9) continue;
+        const relX = player.x - bullet.x;
+        const relZ = player.z - bullet.z;
+        if (Math.hypot(relX, relZ) > AUTO_DODGE_RANGE) continue;
+        const closestTime = (relX * vx + relZ * vz) / speedSquared;
+        if (closestTime < 0.0 || closestTime > AUTO_DODGE_HORIZON) continue;
+        const missX = relX - vx * closestTime;
+        const missZ = relZ - vz * closestTime;
+        if (Math.hypot(missX, missZ) > player.radius + AUTO_DODGE_MARGIN) continue;
+        if (threatTime === null || closestTime < threatTime) {
+          threat = bullet;
+          threatTime = closestTime;
+        }
+      }
+      return threat;
+    }
+
+    dodgeSpotClear(x, z) {
+      if (this.player.altitude > 0.05) {
+        if (Math.abs(x) > WORLD_LIMIT || Math.abs(z) > WORLD_LIMIT) return false;
+      } else if (!this.positionClear(x, z, this.player.radius)) {
+        return false;
+      }
+      if (this.player.altitude < 1.5) {
+        for (const enemy of this.enemies) {
+          if (Math.hypot(x - enemy.x, z - enemy.z) <
+              enemy.radius + this.player.radius + 0.15) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    autoDodge(dt) {
+      if (!this.auto_mode) return false;
+      const bullet = this.findIncomingBullet();
+      if (bullet === null) return false;
+      const player = this.player;
+      const { vx, vz } = bullet;
+      const speed = Math.hypot(vx, vz);
+      if (speed < 1e-9) return false;
+      // Sidestep across the shell's line of travel; blend in a little
+      // "back off" when a wall or an enemy blocks the pure sideways move.
+      const sideX = -vz / speed;
+      const sideZ = vx / speed;
+      const relX = player.x - bullet.x;
+      const relZ = player.z - bullet.z;
+      const side = relX * sideX + relZ * sideZ;
+      const awayLength = Math.hypot(relX, relZ) || 1.0;
+      const awayX = -relX / awayLength;
+      const awayZ = -relZ / awayLength;
+      const step = AUTO_DODGE_SPEED * dt;
+      const moves = [];
+      for (const sign of [1.0, -1.0]) {
+        for (const blend of [0.0, 0.6]) {
+          let dirX = sideX * sign + awayX * blend;
+          let dirZ = sideZ * sign + awayZ * blend;
+          const length = Math.hypot(dirX, dirZ) || 1.0;
+          const moveX = dirX / length * step;
+          const moveZ = dirZ / length * step;
+          const alignment = side * (moveX * sideX + moveZ * sideZ);
+          moves.push([alignment, moveX, moveZ]);
+        }
+      }
+      moves.sort((a, b) => b[0] - a[0]);
+      for (const [, moveX, moveZ] of moves) {
+        const newX = player.x + moveX;
+        const newZ = player.z + moveZ;
+        if (this.dodgeSpotClear(newX, newZ)) {
+          player.x = newX;
+          player.z = newZ;
+          return true;
+        }
+      }
+      return false;
+    }
+
+    spawnEnemy() {
+      const candidates = [];
+      const edge = WORLD_LIMIT - 2.0;
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const side = Math.floor(Math.random() * 3);
+        let x, z;
+        if (side === 0) {
+          x = -edge + Math.random() * edge * 2;
+          z = edge;
+        } else if (side === 1) {
+          x = -edge;
+          z = 5.0 + Math.random() * (edge - 5.0);
+        } else {
+          x = edge;
+          z = 5.0 + Math.random() * (edge - 5.0);
+        }
+        if (this.positionClear(x, z, 1.0)) candidates.push([x, z]);
+      }
+      if (candidates.length === 0) return;
+      const [x, z] = candidates[Math.floor(Math.random() * candidates.length)];
+      const yaw = Math.atan2(this.player.x - x, this.player.z - z);
+      const health = Math.min(2 + Math.floor(this.wave / 3), 4);
+      this.enemies.push({
+        x,
+        z,
+        yaw,
+        turret_yaw: yaw,
+        radius: 0.9,
+        health,
+        max_health: health,
+        reload: 0.6 + Math.random() * 0.9,
+        stuck: 0.0,
+      });
+    }
+
+    // ----------------------------------------------------------------
+    // Shooting
+    // ----------------------------------------------------------------
+    fire(tank, owner, target = null) {
+      const yOffset = tank.altitude || 0.0;
+      const spawnY = 1.18 + yOffset;
+      let fx, fz, dirX, dirY, dirZ;
+      if (target !== null && yOffset > 0.05) {
+        const targetY = 0.9;
+        const dx = target.x - tank.x;
+        const dy = targetY - spawnY;
+        const dz = target.z - tank.z;
+        const length = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1.0;
+        dirX = dx / length;
+        dirY = dy / length;
+        dirZ = dz / length;
+        const horizLength = Math.hypot(dirX, dirZ) || 1.0;
+        fx = dirX / horizLength;
+        fz = dirZ / horizLength;
+      } else {
+        [fx, fz] = forward(tank.turret_yaw);
+        dirX = fx;
+        dirY = 0.0;
+        dirZ = fz;
+      }
+
+      const rightX = fz;
+      const rightZ = -fx;
+      for (const offset of [-0.5, -0.25, 0.0, 0.25, 0.5]) {
+        this.bullets.push({
+          x: tank.x + fx * 1.65 + rightX * offset,
+          y: spawnY,
+          z: tank.z + fz * 1.65 + rightZ * offset,
+          vx: dirX * BULLET_SPEED,
+          vy: dirY * BULLET_SPEED,
+          vz: dirZ * BULLET_SPEED,
+          owner,
+          life: 2.8,
+          color: randomBulletColor(owner),
+        });
+      }
+      this.makeParticles(tank.x + fx * 1.8, spawnY + 0.05,
+                         tank.z + fz * 1.8, "#ffd34d", 5);
+    }
+
+    makeParticles(x, y, z, color, count) {
+      for (let i = 0; i < count; i++) {
+        this.particles.push({
+          x, y, z,
+          vx: -2.2 + Math.random() * 4.4,
+          vy: 0.8 + Math.random() * 2.8,
+          vz: -2.2 + Math.random() * 4.4,
+          life: 0.25 + Math.random() * 0.4,
+          color,
+        });
+      }
+    }
+
+    lineClear(x1, z1, x2, z2) {
+      const distance = Math.hypot(x2 - x1, z2 - z1);
+      const steps = Math.max(1, Math.floor(distance / 0.45));
+      for (let step = 1; step < steps; step++) {
+        const amount = step / steps;
+        const x = x1 + (x2 - x1) * amount;
+        const z = z1 + (z2 - z1) * amount;
+        for (const wall of this.walls) {
+          if (wall.x - wall.w / 2 <= x && x <= wall.x + wall.w / 2 &&
+              wall.z - wall.d / 2 <= z && z <= wall.z + wall.d / 2) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    // ----------------------------------------------------------------
+    // Update
+    // ----------------------------------------------------------------
+    updatePlayer(dt) {
+      const player = this.player;
+      const turn = (this.keys.has("d") ? 1 : 0) - (this.keys.has("a") ? 1 : 0);
+      const drive = (this.keys.has("w") ? 1 : 0) - (this.keys.has("s") ? 1 : 0);
+      const turretTurn =
+        ((this.keys.has("right") || this.keys.has("e")) ? 1 : 0) -
+        ((this.keys.has("left") || this.keys.has("q")) ? 1 : 0);
+
+      player.yaw += turn * PLAYER_TURN_SPEED * dt;
+      if (this.auto_mode) this.autoDodge(dt);
+
+      if (player.flying) {
+        // Free creative-mode flight: move anywhere, ignore walls, climb/descend.
+        if (drive) {
+          const [fx, fz] = forward(player.yaw);
+          const speed = drive > 0 ? PLAYER_SPEED * 1.3 : PLAYER_SPEED * 0.9;
+          player.x = clamp(player.x + fx * drive * speed * dt, -WORLD_LIMIT, WORLD_LIMIT);
+          player.z = clamp(player.z + fz * drive * speed * dt, -WORLD_LIMIT, WORLD_LIMIT);
+        }
+
+        const ascend = (this.keys.has("space") ? 1 : 0) -
+                       (this.keys.has("shift") ? 1 : 0);
+        player.altitude = clamp(player.altitude + ascend * FLY_SPEED * dt,
+                                0.0, FLY_MAX_ALT);
+
+        // Turret auto-tracks and auto-fires at the nearest enemy while airborne.
+        player.reload = Math.max(0.0, player.reload - dt);
+        const target = this.findNearestEnemy();
+        this.auto_target = target;
+        if (target) {
+          const desired = Math.atan2(target.x - player.x, target.z - player.z);
+          player.turret_yaw = turnToward(player.turret_yaw, desired,
+                                         FLY_TURRET_TURN_SPEED * dt);
+          const aimed = Math.abs(angleDelta(desired, player.turret_yaw)) < FLY_AIM_TOLERANCE;
+          if (aimed && player.reload <= 0.0) {
+            this.fire(player, "player", target);
+            player.reload = PLAYER_RELOAD;
+          }
+        } else if (turretTurn) {
+          player.turret_yaw += turretTurn * TURRET_TURN_SPEED * dt;
+        }
+      } else {
+        player.altitude = Math.max(0.0, player.altitude - FLY_SPEED * 2.0 * dt);
+        if (drive) {
+          const speed = drive > 0 ? PLAYER_SPEED : PLAYER_SPEED * 0.62;
+          this.moveTank(player, drive * speed * dt);
+        }
+
+        player.reload = Math.max(0.0, player.reload - dt);
+        if (this.auto_mode) {
+          let target = this.findNearestEnemy(true);
+          if (target === null) target = this.findNearestEnemy();
+          this.auto_target = target;
+          if (target) {
+            const dx = target.x - player.x;
+            const dz = target.z - player.z;
+            const desired = Math.atan2(dx, dz);
+            player.turret_yaw = turnToward(player.turret_yaw, desired,
+                                           TURRET_TURN_SPEED * dt);
+            const aimed = Math.abs(angleDelta(desired, player.turret_yaw)) < AUTO_AIM_TOLERANCE;
+            const distance = Math.hypot(dx, dz);
+            const clear = this.lineClear(player.x, player.z, target.x, target.z);
+            if (aimed && clear && distance <= AUTO_FIRE_RANGE && player.reload <= 0.0) {
+              this.fire(player, "player");
+              player.reload = PLAYER_RELOAD;
+            }
+          } else if (turretTurn) {
+            player.turret_yaw += turretTurn * TURRET_TURN_SPEED * dt;
+          }
+        } else {
+          this.auto_target = null;
+          if (turretTurn) {
+            player.turret_yaw += turretTurn * TURRET_TURN_SPEED * dt;
+          } else if (turn) {
+            player.turret_yaw += turn * PLAYER_TURN_SPEED * dt;
+          }
+          if (this.keys.has("space") && player.reload <= 0.0 && this.enemies.length) {
+            this.fire(player, "player");
+            player.reload = PLAYER_RELOAD;
+          }
+        }
+      }
+    }
+
+    updateEnemies(dt) {
+      const player = this.player;
+      for (const enemy of this.enemies) {
+        const dx = player.x - enemy.x;
+        const dz = player.z - enemy.z;
+        const distance = Math.hypot(dx, dz);
+        const desired = Math.atan2(dx, dz);
+        enemy.turret_yaw = turnToward(enemy.turret_yaw, desired, 2.2 * dt);
+
+        const movementTarget = desired + (enemy.stuck > 0 ? 0.8 : 0.0);
+        enemy.yaw = turnToward(enemy.yaw, movementTarget, 1.45 * dt);
+        let drive = 0.0;
+        if (distance > 7.0) drive = 3.1 * dt;
+        else if (distance < 4.2) drive = -2.0 * dt;
+        const moved = drive ? this.moveTank(enemy, drive) : true;
+        enemy.stuck = Math.max(0.0, enemy.stuck - dt);
+        if (!moved) {
+          enemy.stuck = 0.8;
+          enemy.yaw += 1.2 * dt;
+        }
+
+        enemy.reload -= dt;
+        const aimed = Math.abs(angleDelta(desired, enemy.turret_yaw)) < 0.13;
+        if (enemy.reload <= 0.0 && aimed && distance < 25.0 &&
+            this.lineClear(enemy.x, enemy.z, player.x, player.z)) {
+          this.fire(enemy, "enemy");
+          enemy.reload = Math.max(0.72, ENEMY_RELOAD - this.wave * 0.035) +
+                         Math.random() * 0.45;
+        }
+
+        if (distance < enemy.radius + player.radius && player.altitude < 1.5) {
+          player.health -= 1;
+          this.makeParticles(player.x, 0.8, player.z, "#ff743d", 18);
+          enemy.health = 0;
+        }
+      }
+    }
+
+    wallAt(x, z) {
+      for (const wall of this.walls) {
+        if (wall.x - wall.w / 2 <= x && x <= wall.x + wall.w / 2 &&
+            wall.z - wall.d / 2 <= z && z <= wall.z + wall.d / 2) {
+          return wall;
+        }
+      }
+      return null;
+    }
+
+    updateBullets(dt) {
+      for (const bullet of this.bullets) {
+        const travel = BULLET_SPEED * dt;
+        const steps = Math.max(1, Math.floor(travel / 0.28) + 1);
+        let hit = false;
+        for (let step = 0; step < steps; step++) {
+          bullet.x += bullet.vx * dt / steps;
+          bullet.y += (bullet.vy || 0.0) * dt / steps;
+          bullet.z += bullet.vz * dt / steps;
+          if (bullet.y <= 0.04) {
+            this.makeParticles(bullet.x, 0.04, bullet.z, "#8a6b3f", 9);
+            hit = true;
+            break;
+          }
+          const wall = this.wallAt(bullet.x, bullet.z);
+          if (wall && bullet.y < wall.h) {
+            wall.hp -= 1;
+            this.makeParticles(bullet.x, 0.8, bullet.z, "#d6a166", 12);
+            hit = true;
+            break;
+          }
+
+          const targets = bullet.owner === "player" ? this.enemies : [this.player];
+          for (const tank of targets) {
+            if (Math.hypot(bullet.x - tank.x, bullet.z - tank.z) < tank.radius) {
+              tank.health -= 1;
+              this.makeParticles(bullet.x, 0.9, bullet.z, "#ff6b35", 16);
+              hit = true;
+              break;
+            }
+          }
+          if (hit) break;
+        }
+        bullet.life -= dt;
+        if (hit) bullet.life = 0.0;
+      }
+
+      const destroyed = this.enemies.filter((enemy) => enemy.health <= 0);
+      for (const enemy of destroyed) {
+        this.makeParticles(enemy.x, 0.7, enemy.z, "#ff3e20", 28);
+        this.score += 100;
+      }
+      this.enemies = this.enemies.filter((enemy) => enemy.health > 0);
+      this.walls = this.walls.filter((wall) => wall.hp > 0);
+      this.bullets = this.bullets.filter((bullet) =>
+        bullet.life > 0 && Math.abs(bullet.x) < 30 && Math.abs(bullet.z) < 30);
+    }
+
+    updateParticles(dt) {
+      for (const particle of this.particles) {
+        particle.x += particle.vx * dt;
+        particle.y += particle.vy * dt;
+        particle.z += particle.vz * dt;
+        particle.vy -= 7.0 * dt;
+        particle.life -= dt;
+      }
+      this.particles = this.particles.filter((particle) => particle.life > 0);
+    }
+
+    updateGame(dt) {
+      if (this.paused || this.game_over) return;
+      this.updatePlayer(dt);
+      this.updateEnemies(dt);
+      this.updateBullets(dt);
+      this.updateParticles(dt);
+
+      if (this.player.health <= 0) {
+        this.player.health = 0;
+        this.game_over = true;
+        this.makeParticles(this.player.x, 0.8, this.player.z, "#ff3e20", 42);
+        return;
+      }
+
+      this.spawn_timer -= dt;
+      const targetCount = Math.min(3 + this.wave, 8);
+      if (this.enemies.length < targetCount && this.spawn_timer <= 0.0) {
+        this.spawnEnemy();
+        this.spawn_timer = Math.max(0.65, 1.9 - this.wave * 0.08);
+      }
+
+      const newWave = Math.floor(this.score / 500) + 1;
+      if (newWave > this.wave) {
+        this.wave = newWave;
+        this.message = "WAVE " + this.wave;
+        this.message_timer = 1.8;
+      }
+      this.message_timer = Math.max(0.0, this.message_timer - dt);
+    }
+
+    // ----------------------------------------------------------------
+    // Camera / projection
+    // ----------------------------------------------------------------
+    setCamera() {
+      const [fx, fz] = forward(this.player.yaw);
+      const alt = this.player.altitude;
+      const cameraPos = [
+        this.player.x - fx * 10.5,
+        6.8 + alt,
+        this.player.z - fz * 10.5,
+      ];
+      const target = [
+        this.player.x + fx * 3.6,
+        1.0 + alt,
+        this.player.z + fz * 3.6,
+      ];
+      const viewForward = normalize3(sub3(target, cameraPos));
+      const right = normalize3(cross3([0, 1, 0], viewForward));
+      const up = normalize3(cross3(viewForward, right));
+      this.camera = {
+        position: cameraPos,
+        right,
+        up,
+        viewForward,
+        width: WIDTH,
+        height: HEIGHT,
+        focal: FOCAL_LENGTH,
+      };
+    }
+
+    cameraSpace(point) {
+      const { position, right, up, viewForward } = this.camera;
+      const relative = sub3(point, position);
+      return [dot3(relative, right), dot3(relative, up), dot3(relative, viewForward)];
+    }
+
+    project(point) {
+      const [x, y, z] = this.cameraSpace(point);
+      if (z <= NEAR_PLANE) return null;
+      const { width, height, focal } = this.camera;
+      return [
+        width / 2 + x * focal / z,
+        height * 0.46 - y * focal / z,
+        z,
+      ];
+    }
+
+    // ----------------------------------------------------------------
+    // 3D boxes / tanks
+    // ----------------------------------------------------------------
+    addBox(faces, center, size, yaw, color) {
+      const halfX = size[0] / 2;
+      const halfY = size[1] / 2;
+      const halfZ = size[2] / 2;
+      const local = [
+        [-halfX, -halfY, -halfZ], [halfX, -halfY, -halfZ],
+        [halfX, halfY, -halfZ], [-halfX, halfY, -halfZ],
+        [-halfX, -halfY, halfZ], [halfX, -halfY, halfZ],
+        [halfX, halfY, halfZ], [-halfX, halfY, halfZ],
+      ];
+      const vertices = local.map(([x, y, z]) => {
+        const [rx, rz] = rotateLocal(x, z, yaw);
+        return [center[0] + rx, center[1] + y, center[2] + rz];
+      });
+      const definitions = [
+        [[0, 1, 2, 3], 0.68], [[4, 7, 6, 5], 0.86],
+        [[0, 4, 5, 1], 0.72], [[3, 2, 6, 7], 1.16],
+        [[0, 3, 7, 4], 0.82], [[1, 5, 6, 2], 0.98],
+      ];
+      for (const [indices, light] of definitions) {
+        const projected = indices.map((index) => this.project(vertices[index]));
+        if (projected.some((point) => point === null)) continue;
+        const depth = projected.reduce((sum, point) => sum + point[2], 0) / 4;
+        const coords = projected.map((point) => [point[0], point[1]]);
+        faces.push({ depth, coords, color: shade(color, light) });
+      }
+    }
+
+    addTank(faces, tank, color) {
+      const x = tank.x;
+      const z = tank.z;
+      const yOffset = tank.altitude || 0.0;
+      const yaw = tank.yaw;
+      const turretYaw = tank.turret_yaw;
+      const [leftX, leftZ] = rotateLocal(-0.78, 0.0, yaw);
+      const [rightX, rightZ] = rotateLocal(0.78, 0.0, yaw);
+      this.addBox(faces, [x + leftX, 0.32 + yOffset, z + leftZ],
+                  [0.35, 0.55, 2.25], yaw, "#252b2c");
+      this.addBox(faces, [x + rightX, 0.32 + yOffset, z + rightZ],
+                  [0.35, 0.55, 2.25], yaw, "#252b2c");
+      this.addBox(faces, [x, 0.62 + yOffset, z], [1.55, 0.72, 2.12], yaw, color);
+      this.addBox(faces, [x, 1.08 + yOffset, z], [1.02, 0.45, 1.15], turretYaw,
+                  shade(color, 1.08));
+      const [barrelX, barrelZ] = rotateLocal(0.0, 1.18, turretYaw);
+      this.addBox(faces, [x + barrelX, 1.18 + yOffset, z + barrelZ],
+                  [0.18, 0.18, 2.15], turretYaw, "#343b36");
+      if (yOffset > 0.05) {
+        const shadowPoint = this.project([x, 0.02, z]);
+        if (shadowPoint) {
+          const radius = clamp(60.0 / shadowPoint[2], 6.0, 26.0) *
+                         clamp(1.0 - yOffset / FLY_MAX_ALT, 0.35, 1.0);
+          this.oval(shadowPoint[0], shadowPoint[1], radius, radius * 0.35,
+                    "#101a12", { alpha: 0.5 });
+        }
+      }
+    }
+
+    // ----------------------------------------------------------------
+    // Drawing helpers
+    // ----------------------------------------------------------------
+    poly(points, fill, stroke = "#17201a", width = 1) {
+      const ctx = this.ctx;
+      ctx.beginPath();
+      ctx.moveTo(points[0][0], points[0][1]);
+      for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width;
+        ctx.stroke();
+      }
+    }
+
+    oval(x, y, rx, ry, fill, options = {}) {
+      const { stroke = null, width = 1, alpha = 1 } = options;
+      const ctx = this.ctx;
+      if (alpha !== 1) ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.ellipse(x, y, Math.max(rx, 0.01), Math.max(ry, 0.01), 0, 0, Math.PI * 2);
+      if (fill) {
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width;
+        ctx.stroke();
+      }
+      if (alpha !== 1) ctx.globalAlpha = 1;
+    }
+
+    label(text, x, y, options = {}) {
+      const {
+        size = 14,
+        color = "#e8f0df",
+        family = "sans",
+        align = "left",
+        baseline = "top",
+        weight = "bold",
+      } = options;
+      const ctx = this.ctx;
+      ctx.font = `${weight} ${size}px ${family === "mono" ? FONT_MONO : FONT_SANS}`;
+      ctx.fillStyle = color;
+      ctx.textAlign = align;
+      ctx.textBaseline = baseline;
+      ctx.fillText(text, x, y);
+    }
+
+    // ----------------------------------------------------------------
+    // Render
+    // ----------------------------------------------------------------
+    drawWorld() {
+      const ctx = this.ctx;
+      ctx.clearRect(0, 0, WIDTH, HEIGHT);
+      ctx.fillStyle = "#88b8d7";
+      ctx.fillRect(0, 0, WIDTH, HEIGHT * 0.47);
+      ctx.fillStyle = "#3f6b2c";
+      ctx.fillRect(0, HEIGHT * 0.47, WIDTH, HEIGHT);
+      this.oval(WIDTH * 0.81, HEIGHT * 0.11, WIDTH * 0.03, HEIGHT * 0.03, "#ffe7a0");
+      this.setCamera();
+
+      for (const tuft of this.grass_tufts) {
+        const point = this.project([tuft.x, 0.0, tuft.z]);
+        if (point) {
+          const size = clamp(16.0 * tuft.size / point[2], 1.0, 6.0);
+          this.oval(point[0], point[1], size, size * 0.45, tuft.color);
+        }
+      }
+
+      const faces = [];
+      for (const wall of this.walls) {
+        this.addBox(faces, [wall.x, wall.h / 2, wall.z],
+                    [wall.w, wall.h, wall.d], 0.0, wall.color);
+      }
+      this.addTank(faces, this.player, "#3fb34f");
+      for (const enemy of this.enemies) this.addTank(faces, enemy, "#d64a3f");
+      faces.sort((a, b) => b.depth - a.depth);
+      for (const face of faces) this.poly(face.coords, face.color);
+
+      for (const bullet of this.bullets) {
+        const head = this.project([bullet.x, bullet.y, bullet.z]);
+        if (!head) continue;
+        const base = bullet.color || "#ffdd88";
+        const headRadius = clamp(70.0 / head[2], 2.0, 7.0);
+        const vy = bullet.vy || 0.0;
+        const speed = Math.sqrt(bullet.vx ** 2 + vy ** 2 + bullet.vz ** 2) || 1.0;
+        const dirX = bullet.vx / speed;
+        const dirY = vy / speed;
+        const dirZ = bullet.vz / speed;
+        const tail = this.project([
+          bullet.x - dirX * 1.3,
+          bullet.y - dirY * 1.3,
+          bullet.z - dirZ * 1.3,
+        ]);
+        if (tail) {
+          // Fading, tapering streak so a volley reads as glowing tracers.
+          const segments = 5;
+          for (let step = segments; step >= 0; step--) {
+            const t = step / segments;
+            const sx = tail[0] + (head[0] - tail[0]) * t;
+            const sy = tail[1] + (head[1] - tail[1]) * t;
+            const radius = headRadius * (0.3 + 0.7 * t);
+            const segColor = t > 0.85
+              ? lighten(base, 0.55)
+              : shade(base, 0.4 + 0.5 * t);
+            this.oval(sx, sy, radius, radius, segColor);
+          }
+        } else {
+          this.oval(head[0], head[1], headRadius, headRadius, lighten(base, 0.4));
+        }
+      }
+
+      for (const particle of this.particles) {
+        const point = this.project([particle.x, particle.y, particle.z]);
+        if (point) {
+          const radius = clamp(45.0 / point[2], 1.0, 5.0);
+          this.oval(point[0], point[1], radius, radius, particle.color);
+        }
+      }
+
+      this.drawHealthBars();
+      this.drawTargetReticle();
+      this.drawHud();
+    }
+
+    drawTargetReticle() {
+      const target = this.auto_target;
+      if (!this.auto_mode || target === null) return;
+      if (this.enemies.indexOf(target) === -1) return;
+      const point = this.project([target.x, 1.5, target.z]);
+      if (!point) return;
+      const x = point[0];
+      const y = point[1];
+      const size = clamp(560.0 / point[2], 14.0, 30.0);
+      const arm = size * 0.45;
+      const ctx = this.ctx;
+      ctx.strokeStyle = "#ffe36b";
+      ctx.lineWidth = 2;
+      for (const [signX, signY] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const cornerX = x + signX * size;
+        const cornerY = y + signY * size;
+        ctx.beginPath();
+        ctx.moveTo(cornerX, cornerY);
+        ctx.lineTo(cornerX - signX * arm, cornerY);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cornerX, cornerY);
+        ctx.lineTo(cornerX, cornerY - signY * arm);
+        ctx.stroke();
+      }
+      this.oval(x, y, 2, 2, "#ffe36b");
+    }
+
+    drawHealthBars() {
+      for (const tank of this.enemies) {
+        const point = this.project([tank.x, 2.0, tank.z]);
+        if (!point) continue;
+        const barWidth = clamp(420.0 / point[2], 18.0, 48.0);
+        const x = point[0];
+        const y = point[1];
+        const ratio = tank.health / tank.max_health;
+        this.ctx.fillStyle = "#411f1f";
+        this.ctx.fillRect(x - barWidth / 2, y, barWidth, 5);
+        this.ctx.strokeStyle = "#1b1717";
+        this.ctx.lineWidth = 1;
+        this.ctx.strokeRect(x - barWidth / 2, y, barWidth, 5);
+        this.ctx.fillStyle = "#ff5a45";
+        this.ctx.fillRect(x - barWidth / 2, y, barWidth * ratio, 5);
+      }
+    }
+
+    drawHud() {
+      const ctx = this.ctx;
+      ctx.fillStyle = "#10201a";
+      ctx.fillRect(16, 16, 262, 112);
+      ctx.strokeStyle = "#6e8c76";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(16, 16, 262, 112);
+
+      this.label("TANK WORLD 3D", 30, 30, { size: 19, color: "#e8f0df" });
+      this.label(
+        `SCORE  ${String(this.score).padStart(5, "0")}     WAVE  ${String(this.wave).padStart(2, "0")}`,
+        30, 62, { size: 14, family: "mono", color: "#cad7c6" },
+      );
+
+      if (this.player.max_health <= 10) {
+        for (let index = 0; index < this.player.max_health; index++) {
+          const color = index < this.player.health ? "#54df68" : "#314238";
+          ctx.fillStyle = color;
+          ctx.fillRect(30 + index * 35, 87, 25, 7);
+        }
+      } else {
+        this.label(`HP  ${this.player.health} / ${this.player.max_health}`,
+                   30, 87, { size: 14, family: "mono", color: "#54df68" });
+      }
+
+      const autoColor = this.auto_mode ? "#8fd4ff" : "#7d8a80";
+      const autoText = this.auto_mode
+        ? "AUTO  地面自动索敌/开火/闪避：开"
+        : "AUTO  地面自动战斗：关（按 T 开启）";
+      this.label(autoText, 30, 108, { size: 10, color: autoColor });
+
+      if (this.player.flying) {
+        this.label(`✈ ALT ${this.player.altitude.toFixed(1)}`, 264, 30,
+                   { size: 13, family: "mono", color: "#8fd4ff", align: "right" });
+      }
+
+      // Minimap
+      const mapSize = 166;
+      const left = WIDTH - mapSize - 20;
+      const top = 20;
+      ctx.fillStyle = "#101a18";
+      ctx.fillRect(left, top, mapSize, mapSize);
+      ctx.strokeStyle = "#718a7a";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(left, top, mapSize, mapSize);
+      const scale = (mapSize - 12) / (WORLD_LIMIT * 2);
+      const mapPoint = (x, z) => [
+        left + mapSize / 2 + x * scale,
+        top + mapSize / 2 - z * scale,
+      ];
+
+      for (const wall of this.walls) {
+        const [x1, y1] = mapPoint(wall.x - wall.w / 2, wall.z + wall.d / 2);
+        const [x2, y2] = mapPoint(wall.x + wall.w / 2, wall.z - wall.d / 2);
+        ctx.fillStyle = "#87613f";
+        ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2),
+                     Math.abs(x2 - x1), Math.abs(y2 - y1));
+      }
+
+      const [px, py] = mapPoint(this.player.x, this.player.z);
+      if (this.player.flying) {
+        const ring = 5 + 10 * (this.player.altitude / FLY_MAX_ALT);
+        this.oval(px, py, ring, ring, null, { stroke: "#8fd4ff", width: 2 });
+      }
+      this.oval(px, py, 4, 4, "#51ed70");
+
+      for (const enemy of this.enemies) {
+        const [ex, ey] = mapPoint(enemy.x, enemy.z);
+        if (this.auto_mode && enemy === this.auto_target) {
+          this.oval(ex, ey, 7, 7, null, { stroke: "#ffe36b", width: 2 });
+        }
+        this.oval(ex, ey, 3, 3, "#ff5345");
+      }
+
+      let instructions;
+      if (this.player.flying) {
+        instructions = "飞行中: W/S 前后   A/D 转向   SPACE 上升   SHIFT 下降   炮塔自动索敌开火   F 落地";
+      } else if (this.auto_mode) {
+        instructions = "W/S 驾驶   A/D 转向   自动索敌/开火/闪避中   T 手动   F 起飞   P 暂停";
+      } else {
+        instructions = "W/S 驾驶   A/D 转向   ←/→ 或 Q/E 转炮塔   SPACE 开火   T 自动   F 起飞   P 暂停";
+      }
+      this.label(instructions, WIDTH / 2, HEIGHT - 24,
+                 { size: 13, color: "#f4f2d5", align: "center", baseline: "middle" });
+
+      ctx.strokeStyle = "#f5f1d5";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(WIDTH / 2 - 9, HEIGHT * 0.46);
+      ctx.lineTo(WIDTH / 2 + 9, HEIGHT * 0.46);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(WIDTH / 2, HEIGHT * 0.46 - 9);
+      ctx.lineTo(WIDTH / 2, HEIGHT * 0.46 + 9);
+      ctx.stroke();
+
+      if (this.message_timer > 0) {
+        this.label(this.message, WIDTH / 2, HEIGHT * 0.22,
+                   { size: 34, color: "#ffe36b", align: "center", baseline: "middle" });
+      }
+      if (this.paused) {
+        ctx.globalAlpha = 0.55;
+        ctx.fillStyle = "#101515";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        ctx.globalAlpha = 1;
+        this.label("PAUSED", WIDTH / 2, HEIGHT / 2 - 28,
+                   { size: 36, color: "#ffffff", align: "center", baseline: "middle" });
+        this.label("按 P 继续", WIDTH / 2, HEIGHT / 2 + 28,
+                   { size: 30, color: "#ffffff", align: "center", baseline: "middle" });
+      }
+      if (this.game_over) {
+        ctx.globalAlpha = 0.6;
+        ctx.fillStyle = "#180d0d";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        ctx.globalAlpha = 1;
+        this.label("GAME OVER", WIDTH / 2, HEIGHT / 2 - 25,
+                   { size: 46, color: "#ff5848", align: "center", baseline: "middle" });
+        this.label(`最终得分 ${this.score}  ·  按 R 重新开始`, WIDTH / 2, HEIGHT / 2 + 38,
+                   { size: 19, color: "#ffffff", align: "center", baseline: "middle" });
+      }
+    }
+
+    // ----------------------------------------------------------------
+    // Main loop
+    // ----------------------------------------------------------------
+    tick(now) {
+      const dt = clamp((now - this.lastTime) / 1000, 0.0, 0.05);
+      this.lastTime = now;
+      this.updateGame(dt);
+      this.drawWorld();
+      this.raf = requestAnimationFrame((nextNow) => this.tick(nextNow));
+    }
+  }
+
+  const canvas = document.getElementById("game");
+  const game = new TankGame(canvas);
+  window.game = game;
+  canvas.focus();
+})();
+</script>
+</body>
+</html>

@@ -43,11 +43,13 @@
   "use strict";
 
   // ------------------------------------------------------------------
-  // Constants (same values as tank_world.py)
+  // Constants
   // ------------------------------------------------------------------
   const WIDTH = 1180;
   const HEIGHT = 760;
-  const WORLD_LIMIT = 23.0;
+  const WORLD_LIMIT = 23.0;      // playable circular battlefield radius
+  const BEACH_RADIUS = 27.0;     // sand ring
+  const TERRAIN_RADIUS = 74.0;   // outer water / terrain mesh
   const NEAR_PLANE = 0.18;
   const FOCAL_LENGTH = 760.0;
 
@@ -69,11 +71,16 @@
   const AUTO_DODGE_MARGIN = 0.55;
   const AUTO_DODGE_HORIZON = 0.9;
 
+  const WEATHER_DURATION = 300.0;   // five minutes per weather phase
+  const WEATHER_FADE = 3.0;
+  const SUN_AZIMUTH = 0.35;
+  const SUN_ELEVATION = 0.12;
+
   const FONT_SANS = '"Helvetica Neue", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
   const FONT_MONO = '"Courier New", Courier, monospace';
 
   // ------------------------------------------------------------------
-  // Math / color helpers
+  // Helpers
   // ------------------------------------------------------------------
   const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
@@ -136,6 +143,21 @@
     );
   }
 
+  function mixColor(a, b, t) {
+    const [ar, ag, ab] = hexToRgb(a);
+    const [br, bg, bb] = hexToRgb(b);
+    return rgbToHex(
+      ar + (br - ar) * t,
+      ag + (bg - ag) * t,
+      ab + (bb - ab) * t,
+    );
+  }
+
+  function rgba(hex, alpha) {
+    const [r, g, b] = hexToRgb(hex);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
   function hsvToRgb(h, s, v) {
     const i = Math.floor(h * 6);
     const f = h * 6 - i;
@@ -163,6 +185,15 @@
     return rgbToHex(r * 255, g * 255, b * 255);
   }
 
+  function hash01(n) {
+    n = (n ^ 61) ^ (n >>> 16);
+    n = n + (n << 3);
+    n = n ^ (n >>> 4);
+    n = Math.imul(n, 0x27d4eb2d);
+    n = n ^ (n >>> 15);
+    return (n >>> 0) / 4294967296;
+  }
+
   function mapKey(event) {
     switch (event.code) {
       case "KeyW": return "w";
@@ -175,6 +206,7 @@
       case "KeyP": return "p";
       case "KeyT": return "t";
       case "KeyR": return "r";
+      case "KeyY": return "y";
       case "Space": return "space";
       case "ArrowLeft": return "left";
       case "ArrowRight": return "right";
@@ -189,7 +221,7 @@
   }
 
   const GAME_KEYS = new Set([
-    "w", "a", "s", "d", "q", "e", "f", "p", "t", "r",
+    "w", "a", "s", "d", "q", "e", "f", "p", "t", "r", "y",
     "left", "right", "up", "down", "space", "shift", "escape",
   ]);
 
@@ -199,7 +231,7 @@
   class TankGame {
     constructor(canvas) {
       this.canvas = canvas;
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.dpr = 1;
       canvas.width = WIDTH * this.dpr;
       canvas.height = HEIGHT * this.dpr;
       this.ctx = canvas.getContext("2d");
@@ -208,10 +240,31 @@
       this.keys = new Set();
       this.lastTime = performance.now();
       this.camera = null;
-
+      this.horizonY = HEIGHT * 0.2;
+      this.time = 0;
+      this.glowSprites = {
+        player: this.makeGlowSprite(180, 255, 190),
+        enemy: this.makeGlowSprite(255, 205, 165),
+        warm: this.makeGlowSprite(255, 245, 205),
+      };
+      this.initRain();
       this.bindInput();
       this.resetGame();
       this.raf = requestAnimationFrame((now) => this.tick(now));
+    }
+
+    makeGlowSprite(r, g, b) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext("2d");
+      const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+      gradient.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.95)`);
+      gradient.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, 0.35)`);
+      gradient.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 128, 128);
+      return canvas;
     }
 
     // ----------------------------------------------------------------
@@ -249,6 +302,10 @@
       }
       if (key === "t") {
         this.toggleAuto();
+        return;
+      }
+      if (key === "y") {
+        this.toggleWeatherPreview();
         return;
       }
       if (key === "r" && this.game_over) {
@@ -307,7 +364,19 @@
       this.message = "";
       this.message_timer = 0.0;
       this.keys.clear();
+
+      this.weather = "sunny";
+      this.weather_blend = 0.0;
+      this.weather_timer = WEATHER_DURATION;
+      this.lightning_flash = 0.0;
+      this.lightning_bolt = null;
+      this.lightning_timer = 7.0 + Math.random() * 6.0;
+      this.time = 0.0;
+
       this.createArena();
+      this.generateTerrain();
+      this.generateDecor();
+      this.generateClouds();
     }
 
     createArena() {
@@ -320,8 +389,8 @@
         [9.0, 5.0, 5.0, 2.0, 2.0],
         [-5.0, 11.0, 4.0, 2.0, 2.5],
         [3.0, 11.0, 4.0, 2.0, 2.5],
-        [-18.0, 14.0, 2.0, 5.0, 2.0],
-        [16.0, 14.0, 2.0, 5.0, 2.0],
+        [-15.5, 12.0, 2.0, 5.0, 2.0],
+        [15.5, 12.0, 2.0, 5.0, 2.0],
       ];
       layout.forEach(([x, z, width, depth, height], index) => {
         this.walls.push({
@@ -329,34 +398,275 @@
           color: index % 2 ? "#9a6940" : "#a97748",
         });
       });
-      this.generateGrass();
     }
 
-    generateGrass() {
-      const palette = ["#4c7a34", "#3f6b2c", "#577f3c", "#355c26", "#487030", "#5a8a40"];
-      this.grass_tufts = [];
-      const spacing = 1.8;
-      for (let coordX = -WORLD_LIMIT; coordX <= WORLD_LIMIT; coordX += spacing) {
-        for (let coordZ = -WORLD_LIMIT; coordZ <= WORLD_LIMIT; coordZ += spacing) {
-          const jitterX = (Math.random() * 2 - 1) * spacing * 0.45;
-          const jitterZ = (Math.random() * 2 - 1) * spacing * 0.45;
-          this.grass_tufts.push({
-            x: clamp(coordX + jitterX, -WORLD_LIMIT, WORLD_LIMIT),
-            z: clamp(coordZ + jitterZ, -WORLD_LIMIT, WORLD_LIMIT),
-            color: palette[Math.floor(Math.random() * palette.length)],
-            size: 0.6 + Math.random() * 0.7,
-          });
+    generateTerrain() {
+      this.terrain_cells = [];
+      const radii = [0.0];
+      let radius = 0.0;
+      while (radius < BEACH_RADIUS + 2.0) {
+        radius += 3.0 + radius * 0.014;
+        radii.push(Math.min(radius, BEACH_RADIUS + 2.0));
+      }
+
+      for (let i = 0; i < radii.length - 1; i++) {
+        const r0 = radii[i];
+        const r1 = radii[i + 1];
+        const mid = (r0 + r1) / 2;
+        if (mid > BEACH_RADIUS + 1.0) continue;
+        const segments = Math.max(14, Math.round((Math.PI * 2 * r1) / 10.5));
+        for (let s = 0; s < segments; s++) {
+          const a0 = (s / segments) * Math.PI * 2;
+          const a1 = ((s + 1) / segments) * Math.PI * 2;
+          const points = [
+            [Math.cos(a0) * r0, Math.sin(a0) * r0],
+            [Math.cos(a1) * r0, Math.sin(a1) * r0],
+            [Math.cos(a1) * r1, Math.sin(a1) * r1],
+            [Math.cos(a0) * r1, Math.sin(a0) * r1],
+          ];
+          const n1 = hash01(i * 197 + s * 31 + 7);
+          const n2 = hash01(i * 91 + s * 57 + 13);
+          let color;
+          if (mid < WORLD_LIMIT - 1.4) {
+            const light = 29.0 + n1 * 1.4;
+            color = `hsl(${94 + n1 * 4}, ${33 + n2 * 3}%, ${light}%)`;
+          } else if (mid < BEACH_RADIUS) {
+            color = `hsl(${40 + n1 * 6}, 38%, ${52 + n1 * 8}%)`;
+          } else {
+            color = `hsl(${198 + n1 * 8}, 44%, ${22 + n1 * 6}%)`;
+          }
+          this.terrain_cells.push({ points, color });
         }
       }
+
+      this.boundary_points = [];
+      for (let i = 0; i < 180; i++) {
+        const a = (i / 180) * Math.PI * 2;
+        this.boundary_points.push([
+          Math.cos(a) * WORLD_LIMIT,
+          Math.sin(a) * WORLD_LIMIT,
+        ]);
+      }
+      this.shore_points = [];
+      for (let i = 0; i < 180; i++) {
+        const a = (i / 180) * Math.PI * 2;
+        this.shore_points.push([
+          Math.cos(a) * BEACH_RADIUS,
+          Math.sin(a) * BEACH_RADIUS,
+        ]);
+      }
+    }
+
+    generateDecor() {
+      const palette = ["#4c7a34", "#3f6b2c", "#577f3c", "#355c26", "#487030", "#5a8a40"];
+      this.grass_tufts = [];
+      for (let i = 0; i < 1000; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = Math.sqrt(Math.random()) * (WORLD_LIMIT - 0.4);
+        this.grass_tufts.push({
+          x: Math.cos(angle) * radius,
+          z: Math.sin(angle) * radius,
+          color: palette[Math.floor(Math.random() * palette.length)],
+          size: 0.7 + Math.random() * 0.7,
+          lean: Math.random() < 0.5 ? -1 : 1,
+        });
+      }
+
+      this.ground_patches = [];
+      const patchColors = ["#31502a", "#5b6b35", "#6e5c3a", "#2f4a27", "#4d6230"];
+      for (let i = 0; i < 12; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = Math.sqrt(Math.random()) * (WORLD_LIMIT - 3.0);
+        this.ground_patches.push({
+          x: Math.cos(angle) * radius,
+          z: Math.sin(angle) * radius,
+          size: 3.5 + Math.random() * 6.0,
+          color: patchColors[Math.floor(Math.random() * patchColors.length)],
+          alpha: 0.11 + Math.random() * 0.10,
+        });
+      }
+
+      this.flowers = [];
+      const flowerColors = ["#ffe27a", "#ffffff", "#ff9db8", "#b9d8ff"];
+      for (let i = 0; i < 70; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = Math.sqrt(Math.random()) * (WORLD_LIMIT - 1.0);
+        this.flowers.push({
+          x: Math.cos(angle) * radius,
+          z: Math.sin(angle) * radius,
+          color: flowerColors[Math.floor(Math.random() * flowerColors.length)],
+          size: 0.9 + Math.random() * 0.8,
+        });
+      }
+
+      this.bushes = [];
+      for (let i = 0; i < 26; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = Math.sqrt(Math.random()) * (WORLD_LIMIT - 2.0);
+        this.bushes.push({
+          x: Math.cos(angle) * radius,
+          z: Math.sin(angle) * radius,
+          size: 0.8 + Math.random() * 1.0,
+        });
+      }
+
+      this.rocks = [];
+      for (let i = 0; i < 24; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = WORLD_LIMIT + 0.6 + Math.random() * (BEACH_RADIUS - WORLD_LIMIT - 1.2);
+        this.rocks.push({
+          x: Math.cos(angle) * radius,
+          z: Math.sin(angle) * radius,
+          size: 0.4 + Math.random() * 0.8,
+          tone: 0.75 + Math.random() * 0.35,
+        });
+      }
+
+      this.dirt_patches = [];
+      for (let i = 0; i < 7; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = Math.sqrt(Math.random()) * (WORLD_LIMIT - 4.0);
+        const cx = Math.cos(angle) * radius;
+        const cz = Math.sin(angle) * radius;
+        const patchRadius = 2.5 + Math.random() * 3.0;
+        const points = [];
+        const count = 9 + Math.floor(Math.random() * 4);
+        for (let k = 0; k < count; k++) {
+          const a = (k / count) * Math.PI * 2;
+          const rr = patchRadius * (0.65 + Math.random() * 0.5);
+          points.push([cx + Math.cos(a) * rr, cz + Math.sin(a) * rr]);
+        }
+        this.dirt_patches.push(points);
+      }
+
+      this.puddles = [];
+      for (let i = 0; i < 6; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = Math.sqrt(Math.random()) * (WORLD_LIMIT - 2.0);
+        this.puddles.push({
+          x: Math.cos(angle) * radius,
+          z: Math.sin(angle) * radius,
+          radius: 0.7 + Math.random() * 1.4,
+          phase: Math.random(),
+        });
+      }
+    }
+
+    generateClouds() {
+      this.clouds = [];
+      for (let i = 0; i < 6; i++) {
+        this.clouds.push({
+          az: Math.random() * Math.PI * 2,
+          elev: 0.035 + Math.random() * 0.09,
+          size: 50 + Math.random() * 70,
+          alpha: 0.35 + Math.random() * 0.4,
+        });
+      }
+    }
+
+    initRain() {
+      this.rain_drops = [];
+      for (let i = 0; i < 190; i++) {
+        this.rain_drops.push({
+          x: Math.random() * (WIDTH + 200) - 100,
+          y: Math.random() * HEIGHT,
+          len: 10 + Math.random() * 14,
+          speed: 620 + Math.random() * 380,
+        });
+      }
+    }
+
+    // ----------------------------------------------------------------
+    // Weather
+    // ----------------------------------------------------------------
+    setWeather(kind, instant = false) {
+      const changed = kind !== this.weather;
+      this.weather = kind;
+      this.weather_timer = WEATHER_DURATION;
+      if (instant) this.weather_blend = kind === "rain" ? 1.0 : 0.0;
+      this.lightning_timer = 6.0 + Math.random() * 8.0;
+      this.lightning_flash = 0.0;
+      this.lightning_bolt = null;
+      if (changed) {
+        this.message = kind === "rain" ? "开始下雨" : "天气转晴";
+        this.message_timer = 2.4;
+      }
+    }
+
+    toggleWeatherPreview() {
+      if (this.game_over) return;
+      this.setWeather(this.weather === "sunny" ? "rain" : "sunny");
+    }
+
+    updateWeather(dt) {
+      this.time += dt;
+      this.weather_timer -= dt;
+      if (this.weather_timer <= 0.0) {
+        this.setWeather(this.weather === "sunny" ? "rain" : "sunny");
+      }
+
+      const target = this.weather === "rain" ? 1.0 : 0.0;
+      const step = dt / WEATHER_FADE;
+      if (this.weather_blend < target) {
+        this.weather_blend = Math.min(target, this.weather_blend + step);
+      } else if (this.weather_blend > target) {
+        this.weather_blend = Math.max(target, this.weather_blend - step);
+      }
+
+      if (this.weather === "rain" || this.weather_blend > 0.5) {
+        this.lightning_timer -= dt;
+        if (this.lightning_timer <= 0.0) {
+          this.triggerLightning();
+          this.lightning_timer = 6.0 + Math.random() * 10.0;
+        }
+      }
+      this.lightning_flash = Math.max(0.0, this.lightning_flash - dt * 3.4);
+
+      for (const drop of this.rain_drops) {
+        drop.y += drop.speed * dt;
+        drop.x -= drop.speed * 0.24 * dt;
+        if (drop.y > HEIGHT + 30 || drop.x < -50) {
+          drop.x = Math.random() * (WIDTH + 200) - 100;
+          drop.y = -30 - Math.random() * 90;
+        }
+      }
+    }
+
+    triggerLightning() {
+      this.lightning_flash = 1.0;
+      const horizon = Math.max(80, this.horizonY);
+      const main = [];
+      let x = WIDTH * (0.16 + Math.random() * 0.68);
+      let y = -30;
+      const bottom = horizon + 30 + Math.random() * 70;
+      const steps = 10;
+      main.push([x, y]);
+      for (let i = 0; i < steps; i++) {
+        x += (Math.random() * 2 - 1) * 55;
+        y += (bottom - y) / (steps - i);
+        main.push([x, y]);
+      }
+      const branches = [];
+      for (let b = 0; b < 3; b++) {
+        const start = main[2 + Math.floor(Math.random() * (main.length - 3))];
+        let bx = start[0];
+        let by = start[1];
+        const branch = [[bx, by]];
+        for (let i = 0; i < 4; i++) {
+          bx += (Math.random() * 2 - 1) * 45;
+          by += 18 + Math.random() * 24;
+          branch.push([bx, by]);
+        }
+        branches.push(branch);
+      }
+      this.lightning_bolt = { main, branches };
     }
 
     // ----------------------------------------------------------------
     // Collision / movement
     // ----------------------------------------------------------------
     positionClear(x, z, radius) {
-      if (Math.abs(x) > WORLD_LIMIT - radius || Math.abs(z) > WORLD_LIMIT - radius) {
-        return false;
-      }
+      if (Math.hypot(x, z) > WORLD_LIMIT - radius) return false;
       for (const wall of this.walls) {
         const closestX = clamp(x, wall.x - wall.w / 2, wall.x + wall.w / 2);
         const closestZ = clamp(z, wall.z - wall.d / 2, wall.z + wall.d / 2);
@@ -429,7 +739,7 @@
 
     dodgeSpotClear(x, z) {
       if (this.player.altitude > 0.05) {
-        if (Math.abs(x) > WORLD_LIMIT || Math.abs(z) > WORLD_LIMIT) return false;
+        if (Math.hypot(x, z) > WORLD_LIMIT) return false;
       } else if (!this.positionClear(x, z, this.player.radius)) {
         return false;
       }
@@ -452,8 +762,6 @@
       const { vx, vz } = bullet;
       const speed = Math.hypot(vx, vz);
       if (speed < 1e-9) return false;
-      // Sidestep across the shell's line of travel; blend in a little
-      // "back off" when a wall or an enemy blocks the pure sideways move.
       const sideX = -vz / speed;
       const sideZ = vx / speed;
       const relX = player.x - bullet.x;
@@ -490,20 +798,12 @@
 
     spawnEnemy() {
       const candidates = [];
-      const edge = WORLD_LIMIT - 2.0;
-      for (let attempt = 0; attempt < 40; attempt++) {
-        const side = Math.floor(Math.random() * 3);
-        let x, z;
-        if (side === 0) {
-          x = -edge + Math.random() * edge * 2;
-          z = edge;
-        } else if (side === 1) {
-          x = -edge;
-          z = 5.0 + Math.random() * (edge - 5.0);
-        } else {
-          x = edge;
-          z = 5.0 + Math.random() * (edge - 5.0);
-        }
+      const spawnRadius = WORLD_LIMIT - 2.0;
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = spawnRadius * (0.78 + Math.random() * 0.22);
+        const x = Math.cos(angle) * radius;
+        const z = Math.sin(angle) * radius;
         if (this.positionClear(x, z, 1.0)) candidates.push([x, z]);
       }
       if (candidates.length === 0) return;
@@ -613,12 +913,18 @@
       if (this.auto_mode) this.autoDodge(dt);
 
       if (player.flying) {
-        // Free creative-mode flight: move anywhere, ignore walls, climb/descend.
         if (drive) {
           const [fx, fz] = forward(player.yaw);
           const speed = drive > 0 ? PLAYER_SPEED * 1.3 : PLAYER_SPEED * 0.9;
-          player.x = clamp(player.x + fx * drive * speed * dt, -WORLD_LIMIT, WORLD_LIMIT);
-          player.z = clamp(player.z + fz * drive * speed * dt, -WORLD_LIMIT, WORLD_LIMIT);
+          let nx = player.x + fx * drive * speed * dt;
+          let nz = player.z + fz * drive * speed * dt;
+          const radius = Math.hypot(nx, nz);
+          if (radius > WORLD_LIMIT) {
+            nx = nx / radius * WORLD_LIMIT;
+            nz = nz / radius * WORLD_LIMIT;
+          }
+          player.x = nx;
+          player.z = nz;
         }
 
         const ascend = (this.keys.has("space") ? 1 : 0) -
@@ -626,7 +932,6 @@
         player.altitude = clamp(player.altitude + ascend * FLY_SPEED * dt,
                                 0.0, FLY_MAX_ALT);
 
-        // Turret auto-tracks and auto-fires at the nearest enemy while airborne.
         player.reload = Math.max(0.0, player.reload - dt);
         const target = this.findNearestEnemy();
         this.auto_target = target;
@@ -794,6 +1099,7 @@
 
     updateGame(dt) {
       if (this.paused || this.game_over) return;
+      this.updateWeather(dt);
       this.updatePlayer(dt);
       this.updateEnemies(dt);
       this.updateBullets(dt);
@@ -835,12 +1141,13 @@
       ];
       const target = [
         this.player.x + fx * 3.6,
-        1.0 + alt,
+        3.0 + alt,
         this.player.z + fz * 3.6,
       ];
       const viewForward = normalize3(sub3(target, cameraPos));
       const right = normalize3(cross3([0, 1, 0], viewForward));
       const up = normalize3(cross3(viewForward, right));
+      const focal = FOCAL_LENGTH;
       this.camera = {
         position: cameraPos,
         right,
@@ -848,8 +1155,13 @@
         viewForward,
         width: WIDTH,
         height: HEIGHT,
-        focal: FOCAL_LENGTH,
+        focal,
       };
+      const horizontal = normalize3([viewForward[0], 0.0, viewForward[2]]);
+      const upH = dot3(up, horizontal);
+      const forwardH = dot3(viewForward, horizontal);
+      this.horizonY = clamp(HEIGHT * 0.46 - focal * upH / forwardH,
+                            -200.0, HEIGHT * 0.92);
     }
 
     cameraSpace(point) {
@@ -867,6 +1179,23 @@
         height * 0.46 - y * focal / z,
         z,
       ];
+    }
+
+    sunScreenPosition() {
+      if (!this.camera) return null;
+      const az = SUN_AZIMUTH + this.time * 0.0006;
+      const el = SUN_ELEVATION;
+      const dir = [
+        Math.cos(el) * Math.sin(az),
+        Math.sin(el),
+        Math.cos(el) * Math.cos(az),
+      ];
+      const { right, up, viewForward, width, height, focal } = this.camera;
+      const f = dot3(dir, viewForward);
+      if (f <= 0.05) return null;
+      const x = width / 2 + focal * dot3(dir, right) / f;
+      const y = height * 0.46 - focal * dot3(dir, up) / f;
+      return [x, y];
     }
 
     // ----------------------------------------------------------------
@@ -918,15 +1247,6 @@
       const [barrelX, barrelZ] = rotateLocal(0.0, 1.18, turretYaw);
       this.addBox(faces, [x + barrelX, 1.18 + yOffset, z + barrelZ],
                   [0.18, 0.18, 2.15], turretYaw, "#343b36");
-      if (yOffset > 0.05) {
-        const shadowPoint = this.project([x, 0.02, z]);
-        if (shadowPoint) {
-          const radius = clamp(60.0 / shadowPoint[2], 6.0, 26.0) *
-                         clamp(1.0 - yOffset / FLY_MAX_ALT, 0.35, 1.0);
-          this.oval(shadowPoint[0], shadowPoint[1], radius, radius * 0.35,
-                    "#101a12", { alpha: 0.5 });
-        }
-      }
     }
 
     // ----------------------------------------------------------------
@@ -982,26 +1302,513 @@
       ctx.fillText(text, x, y);
     }
 
+    roundRect(x, y, w, h, r) {
+      const ctx = this.ctx;
+      r = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
     // ----------------------------------------------------------------
-    // Render
+    // Render: sky, ground, weather
+    // ----------------------------------------------------------------
+    drawSky() {
+      const ctx = this.ctx;
+      const rain = this.weather_blend;
+      const horizon = Math.max(0, Math.min(HEIGHT, this.horizonY));
+
+      const skyTop = mixColor("#2f72b8", "#242f37", rain);
+      const skyBottom = mixColor("#cfe6ef", "#69777b", rain);
+      const gradient = ctx.createLinearGradient(0, 0, 0, Math.max(horizon, 1));
+      gradient.addColorStop(0, skyTop);
+      gradient.addColorStop(1, skyBottom);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, WIDTH, horizon);
+
+      if (rain < 0.9) this.drawSun(1.0 - rain);
+      this.drawClouds(rain, horizon);
+
+      const haze = ctx.createLinearGradient(0, horizon - 80, 0, horizon + 8);
+      haze.addColorStop(0, rgba(skyBottom, 0));
+      haze.addColorStop(1, rgba(skyBottom, 0.9));
+      ctx.fillStyle = haze;
+      ctx.fillRect(0, horizon - 80, WIDTH, 88);
+
+      const seaTop = mixColor("#5b8491", "#36434a", rain);
+      const seaBottom = mixColor("#2c5c6d", "#22343b", rain);
+      const sea = ctx.createLinearGradient(0, horizon, 0, HEIGHT);
+      sea.addColorStop(0, seaTop);
+      sea.addColorStop(1, seaBottom);
+      ctx.fillStyle = sea;
+      ctx.fillRect(0, horizon, WIDTH, HEIGHT - horizon);
+
+      ctx.strokeStyle = `rgba(198, 228, 238, ${0.10 * (1.0 - rain)})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < 12; i++) {
+        const t = i / 12;
+        const y = horizon + 18 + t * t * (HEIGHT - horizon);
+        const wobble = 18 + t * 70;
+        ctx.moveTo(0, y);
+        ctx.bezierCurveTo(WIDTH * 0.33, y - wobble,
+                          WIDTH * 0.66, y + wobble, WIDTH, y);
+      }
+      ctx.stroke();
+    }
+
+    drawSun(alpha) {
+      const pos = this.sunScreenPosition();
+      if (!pos) return;
+      const [x, y] = pos;
+      if (x < -140 || x > WIDTH + 140 || y > this.horizonY + 40) return;
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, 130);
+      glow.addColorStop(0, `rgba(255, 249, 214, ${0.95 * alpha})`);
+      glow.addColorStop(0.16, `rgba(255, 234, 160, ${0.55 * alpha})`);
+      glow.addColorStop(1, "rgba(255, 220, 130, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, 130, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255, 252, 231, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(x, y, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawClouds(rain, horizon) {
+      const ctx = this.ctx;
+      const { right, up, viewForward, focal } = this.camera;
+      const cloudColor = mixColor("#ffffff", "#6f7d83", rain);
+      for (const cloud of this.clouds) {
+        const az = cloud.az + this.time * 0.0015;
+        const el = cloud.elev;
+        const dir = [
+          Math.cos(el) * Math.sin(az),
+          Math.sin(el),
+          Math.cos(el) * Math.cos(az),
+        ];
+        const f = dot3(dir, viewForward);
+        if (f <= 0.12) continue;
+        const x = WIDTH / 2 + focal * dot3(dir, right) / f;
+        const y = HEIGHT * 0.46 - focal * dot3(dir, up) / f;
+        if (x < -140 || x > WIDTH + 140 || y > horizon + 20) continue;
+        const alpha = cloud.alpha * (0.45 + rain * 0.55);
+        const size = cloud.size * (0.9 + rain * 0.3);
+        const grad = ctx.createRadialGradient(x, y, 0, x, y, size);
+        grad.addColorStop(0, rgba(cloudColor, alpha * 0.55));
+        grad.addColorStop(0.55, rgba(cloudColor, alpha * 0.25));
+        grad.addColorStop(1, rgba(cloudColor, 0));
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(x, y, size, size * 0.42, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    drawTerrain() {
+      const faces = [];
+      for (const cell of this.terrain_cells) {
+        const projected = cell.points.map(([x, z]) => this.project([x, 0.0, z]));
+        if (projected.some((point) => point === null)) continue;
+        const xs = projected.map((p) => p[0]);
+        const ys = projected.map((p) => p[1]);
+        if (Math.max(...xs) < -60 || Math.min(...xs) > WIDTH + 60 ||
+            Math.max(...ys) < -60 || Math.min(...ys) > HEIGHT + 60) {
+          continue;
+        }
+        const depth = (projected[0][2] + projected[1][2] +
+                       projected[2][2] + projected[3][2]) / 4;
+        faces.push({
+          depth,
+          points: projected.map((p) => [p[0], p[1]]),
+          color: cell.color,
+        });
+      }
+      faces.sort((a, b) => b.depth - a.depth);
+      for (const face of faces) this.poly(face.points, face.color, null);
+    }
+
+    drawGroundPatches() {
+      const ctx = this.ctx;
+      for (const patch of this.ground_patches) {
+        const point = this.project([patch.x, 0.008, patch.z]);
+        if (!point) continue;
+        const radius = clamp((patch.size * 760.0) / point[2], 4.0, 240.0);
+        const grad = ctx.createRadialGradient(point[0], point[1], 0,
+                                              point[0], point[1], radius);
+        grad.addColorStop(0, rgba(patch.color, patch.alpha));
+        grad.addColorStop(1, rgba(patch.color, 0));
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(point[0], point[1], radius, radius * 0.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    drawFog() {
+      const ctx = this.ctx;
+      const horizon = this.horizonY;
+      const fogColor = mixColor("#cfe6ef", "#69777b", this.weather_blend);
+      const fog = ctx.createLinearGradient(0, horizon, 0, horizon + 190);
+      fog.addColorStop(0, rgba(fogColor, 0.8));
+      fog.addColorStop(1, rgba(fogColor, 0));
+      ctx.fillStyle = fog;
+      ctx.fillRect(0, horizon, WIDTH, 200);
+    }
+
+    drawRings() {
+      const ctx = this.ctx;
+      const drawRing = (points, color, width, glow) => {
+        ctx.save();
+        if (glow) {
+          ctx.strokeStyle = rgba(color, 0.16);
+          ctx.lineWidth = width * 4;
+          ctx.beginPath();
+          for (let i = 0; i < points.length; i++) {
+            const a = points[i];
+            const b = points[(i + 1) % points.length];
+            const p0 = this.project([a[0], 0.02, a[1]]);
+            const p1 = this.project([b[0], 0.02, b[1]]);
+            if (p0 && p1) {
+              ctx.moveTo(p0[0], p0[1]);
+              ctx.lineTo(p1[0], p1[1]);
+            }
+          }
+          ctx.stroke();
+        }
+        ctx.strokeStyle = rgba(color, 0.85);
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        for (let i = 0; i < points.length; i++) {
+          const a = points[i];
+          const b = points[(i + 1) % points.length];
+          const p0 = this.project([a[0], 0.02, a[1]]);
+          const p1 = this.project([b[0], 0.02, b[1]]);
+          if (p0 && p1) {
+            ctx.moveTo(p0[0], p0[1]);
+            ctx.lineTo(p1[0], p1[1]);
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawRing(this.shore_points, "#d9f2ff", 1.5, false);
+      drawRing(this.boundary_points, "#66e0ff", 2.0, true);
+    }
+
+    drawDirt() {
+      const ctx = this.ctx;
+      for (const patch of this.dirt_patches) {
+        const projected = patch.map(([x, z]) => this.project([x, 0.012, z]));
+        if (projected.some((point) => point === null)) continue;
+        ctx.beginPath();
+        ctx.moveTo(projected[0][0], projected[0][1]);
+        for (let i = 1; i < projected.length; i++) {
+          ctx.lineTo(projected[i][0], projected[i][1]);
+        }
+        ctx.closePath();
+        ctx.fillStyle = "rgba(112, 84, 53, 0.38)";
+        ctx.fill();
+      }
+    }
+
+    drawDecor() {
+      const ctx = this.ctx;
+
+      const bladeGroups = new Map();
+      for (const tuft of this.grass_tufts) {
+        const point = this.project([tuft.x, 0.0, tuft.z]);
+        if (!point) continue;
+        const height = clamp(17.0 * tuft.size / point[2], 1.0, 5.5);
+        let group = bladeGroups.get(tuft.color);
+        if (!group) {
+          group = [];
+          bladeGroups.set(tuft.color, group);
+        }
+        group.push([point[0], point[1], height, tuft.lean]);
+      }
+      for (const [color, blades] of bladeGroups) {
+        ctx.beginPath();
+        for (const [x, y, height, lean] of blades) {
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + lean * height * 0.45, y - height);
+          if (height > 2.2) {
+            ctx.moveTo(x, y);
+            ctx.lineTo(x - lean * height * 0.30, y - height * 0.75);
+          }
+        }
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+
+      for (const flower of this.flowers) {
+        const point = this.project([flower.x, 0.02, flower.z]);
+        if (!point) continue;
+        const size = clamp(11.0 * flower.size / point[2], 0.8, 2.6);
+        this.oval(point[0], point[1], size, size, flower.color);
+      }
+
+      for (const bush of this.bushes) {
+        const point = this.project([bush.x, 0.0, bush.z]);
+        if (!point) continue;
+        const size = clamp(38.0 * bush.size / point[2], 3.0, 10.0);
+        this.oval(point[0] + size * 0.2, point[1], size, size * 0.9, "rgba(8, 18, 10, 0.28)");
+        this.oval(point[0], point[1] - size * 0.55, size * 0.75, size * 0.6, "#2f5628");
+        this.oval(point[0] - size * 0.55, point[1] - size * 0.25, size * 0.6, size * 0.5, "#38652e");
+        this.oval(point[0] + size * 0.5, point[1] - size * 0.3, size * 0.55, size * 0.48, "#264a21");
+      }
+
+      for (const rock of this.rocks) {
+        const point = this.project([rock.x, 0.0, rock.z]);
+        if (!point) continue;
+        const size = clamp(40.0 * rock.size / point[2], 2.0, 11.0);
+        this.oval(point[0] + size * 0.25, point[1], size * 1.1, size * 0.4,
+                  "rgba(8, 14, 10, 0.3)");
+        const gray = Math.floor(95 * rock.tone);
+        this.oval(point[0], point[1] - size * 0.25, size, size * 0.72,
+                  `rgb(${gray}, ${gray + 6}, ${gray + 10})`);
+        this.oval(point[0] - size * 0.25, point[1] - size * 0.45,
+                  size * 0.45, size * 0.3, "rgba(220, 225, 220, 0.35)");
+      }
+    }
+
+    drawShadows() {
+      const sunStrength = 1.0 - this.weather_blend;
+      if (sunStrength <= 0.02) return;
+      const ctx = this.ctx;
+      const az = SUN_AZIMUTH + this.time * 0.0006;
+      const sx = -Math.sin(az) * 2.0;
+      const sz = -Math.cos(az) * 2.0;
+
+      for (const tank of [this.player, ...this.enemies]) {
+        if (tank.altitude > 0.05) {
+          const p = this.project([tank.x, 0.02, tank.z]);
+          if (p) {
+            const radius = clamp(60.0 / p[2], 6.0, 26.0) *
+                           clamp(1.0 - tank.altitude / FLY_MAX_ALT, 0.35, 1.0);
+            this.oval(p[0], p[1], radius, radius * 0.35,
+                      "#101a12", { alpha: 0.45 });
+          }
+          continue;
+        }
+        const p = this.project([tank.x + sx * 0.75, 0.02, tank.z + sz * 0.75]);
+        if (!p) continue;
+        const radius = clamp(105.0 / p[2], 5.0, 24.0);
+        this.oval(p[0], p[1], radius, radius * 0.32,
+                  `rgba(8, 15, 9, ${0.32 * sunStrength})`);
+      }
+
+      for (const wall of this.walls) {
+        const ox = sx * (wall.h * 0.45);
+        const oz = sz * (wall.h * 0.45);
+        const corners = [
+          [wall.x - wall.w / 2 + ox, wall.z - wall.d / 2 + oz],
+          [wall.x + wall.w / 2 + ox, wall.z - wall.d / 2 + oz],
+          [wall.x + wall.w / 2 + ox, wall.z + wall.d / 2 + oz],
+          [wall.x - wall.w / 2 + ox, wall.z + wall.d / 2 + oz],
+        ].map(([x, z]) => this.project([x, 0.015, z]));
+        if (corners.some((point) => point === null)) continue;
+        ctx.beginPath();
+        ctx.moveTo(corners[0][0], corners[0][1]);
+        for (let i = 1; i < corners.length; i++) {
+          ctx.lineTo(corners[i][0], corners[i][1]);
+        }
+        ctx.closePath();
+        ctx.fillStyle = `rgba(6, 13, 8, ${0.20 * sunStrength})`;
+        ctx.fill();
+      }
+    }
+
+    drawPuddles() {
+      if (this.weather_blend <= 0.02) return;
+      const ctx = this.ctx;
+      const blend = this.weather_blend;
+      for (const puddle of this.puddles) {
+        const point = this.project([puddle.x, 0.016, puddle.z]);
+        if (!point) continue;
+        const radius = clamp((puddle.radius * 760.0) / point[2], 2.0, 60.0);
+        ctx.beginPath();
+        ctx.ellipse(point[0], point[1], radius, radius * 0.34, 0, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(76, 119, 138, ${0.32 * blend})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(190, 225, 235, ${0.22 * blend})`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        const ripple = (this.time * 0.5 + puddle.phase) % 1.0;
+        ctx.beginPath();
+        ctx.ellipse(point[0], point[1],
+                    radius * (1.0 + ripple * 0.5),
+                    radius * 0.34 * (1.0 + ripple * 0.5),
+                    0, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(190, 225, 235, ${(1.0 - ripple) * 0.24 * blend})`;
+        ctx.stroke();
+      }
+    }
+
+    drawTankLights() {
+      const strength = clamp(this.weather_blend + this.lightning_flash * 0.8, 0.0, 1.3);
+      if (strength <= 0.03) return;
+      const ctx = this.ctx;
+
+      for (const tank of [this.player, ...this.enemies]) {
+        const isPlayer = tank === this.player;
+        const sprite = isPlayer ? this.glowSprites.player : this.glowSprites.enemy;
+        const ground = this.project([tank.x, 0.03, tank.z]);
+        if (ground) {
+          const radius = clamp(300.0 / ground[2], 24.0, 90.0);
+          ctx.globalAlpha = 0.26 * strength;
+          ctx.drawImage(sprite,
+                        ground[0] - radius, ground[1] - radius * 0.46,
+                        radius * 2, radius * 0.92);
+          ctx.globalAlpha = 1;
+        }
+
+        if (tank.altitude > 0.2) continue;
+        const [fx, fz] = forward(tank.yaw);
+        const rx = fz;
+        const rz = -fx;
+        const nearX = tank.x + fx * 1.3;
+        const nearZ = tank.z + fz * 1.3;
+        const farX = tank.x + fx * 5.6;
+        const farZ = tank.z + fz * 5.6;
+        const nearWidth = 0.55;
+        const farWidth = 2.1;
+        const quad = [
+          this.project([nearX + rx * nearWidth, 0.02, nearZ + rz * nearWidth]),
+          this.project([nearX - rx * nearWidth, 0.02, nearZ - rz * nearWidth]),
+          this.project([farX - rx * farWidth, 0.02, farZ - rz * farWidth]),
+          this.project([farX + rx * farWidth, 0.02, farZ + rz * farWidth]),
+        ];
+        if (quad.some((point) => point === null)) continue;
+        const nearCenter = this.project([nearX, 0.02, nearZ]);
+        const farCenter = this.project([farX, 0.02, farZ]);
+        if (!nearCenter || !farCenter) continue;
+        const coneGradient = ctx.createLinearGradient(
+          nearCenter[0], nearCenter[1], farCenter[0], farCenter[1]);
+        coneGradient.addColorStop(0, `rgba(255, 240, 195, ${0.20 * strength})`);
+        coneGradient.addColorStop(1, "rgba(255, 240, 195, 0)");
+        ctx.beginPath();
+        ctx.moveTo(quad[0][0], quad[0][1]);
+        for (let i = 1; i < quad.length; i++) ctx.lineTo(quad[i][0], quad[i][1]);
+        ctx.closePath();
+        ctx.fillStyle = coneGradient;
+        ctx.fill();
+      }
+    }
+
+    drawTankGlows() {
+      const strength = clamp(this.weather_blend + this.lightning_flash * 0.9, 0.0, 1.4);
+      if (strength <= 0.03) return;
+      const ctx = this.ctx;
+      for (const tank of [this.player, ...this.enemies]) {
+        const p = this.project([tank.x, 1.05 + (tank.altitude || 0), tank.z]);
+        if (!p) continue;
+        const radius = clamp(170.0 / p[2], 18.0, 55.0);
+        ctx.globalAlpha = 0.22 * strength;
+        ctx.drawImage(this.glowSprites.warm,
+                      p[0] - radius, p[1] - radius, radius * 2, radius * 2);
+        ctx.globalAlpha = 1;
+
+        if (tank.altitude < 0.2) {
+          const [fx, fz] = forward(tank.yaw);
+          const rx = fz;
+          const rz = -fx;
+          for (const side of [-0.45, 0.45]) {
+            const light = this.project([
+              tank.x + fx * 1.15 + rx * side,
+              0.62,
+              tank.z + fz * 1.15 + rz * side,
+            ]);
+            if (!light) continue;
+            ctx.globalAlpha = 0.9 * strength;
+            ctx.drawImage(this.glowSprites.warm,
+                          light[0] - 7, light[1] - 7, 14, 14);
+            ctx.globalAlpha = 1;
+          }
+        }
+      }
+    }
+
+    drawRain() {
+      if (this.weather_blend <= 0.01) return;
+      const ctx = this.ctx;
+      ctx.strokeStyle = `rgba(185, 211, 224, ${0.42 * this.weather_blend})`;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      for (const drop of this.rain_drops) {
+        ctx.moveTo(drop.x, drop.y);
+        ctx.lineTo(drop.x + drop.len * 0.24, drop.y + drop.len);
+      }
+      ctx.stroke();
+    }
+
+    drawLightning() {
+      if (this.lightning_flash <= 0.01) return;
+      const ctx = this.ctx;
+      const flash = this.lightning_flash;
+      ctx.fillStyle = `rgba(220, 237, 255, ${0.48 * flash})`;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+      const bolt = this.lightning_bolt;
+      if (!bolt || flash < 0.1) return;
+      ctx.save();
+      ctx.globalAlpha = clamp(flash * 1.4, 0, 1);
+      ctx.shadowBlur = 20;
+      ctx.shadowColor = "#bde7ff";
+      ctx.strokeStyle = "#eaf8ff";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(bolt.main[0][0], bolt.main[0][1]);
+      for (let i = 1; i < bolt.main.length; i++) {
+        ctx.lineTo(bolt.main[i][0], bolt.main[i][1]);
+      }
+      ctx.stroke();
+      ctx.lineWidth = 1.4;
+      for (const branch of bolt.branches) {
+        ctx.beginPath();
+        ctx.moveTo(branch[0][0], branch[0][1]);
+        for (let i = 1; i < branch.length; i++) {
+          ctx.lineTo(branch[i][0], branch[i][1]);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // ----------------------------------------------------------------
+    // Render: tanks / bullets
     // ----------------------------------------------------------------
     drawWorld() {
       const ctx = this.ctx;
       ctx.clearRect(0, 0, WIDTH, HEIGHT);
-      ctx.fillStyle = "#88b8d7";
-      ctx.fillRect(0, 0, WIDTH, HEIGHT * 0.47);
-      ctx.fillStyle = "#3f6b2c";
-      ctx.fillRect(0, HEIGHT * 0.47, WIDTH, HEIGHT);
-      this.oval(WIDTH * 0.81, HEIGHT * 0.11, WIDTH * 0.03, HEIGHT * 0.03, "#ffe7a0");
       this.setCamera();
+      this.drawSky();
+      this.drawTerrain();
+      this.drawGroundPatches();
+      this.drawFog();
+      this.drawRings();
+      this.drawDirt();
+      this.drawDecor();
+      this.drawShadows();
 
-      for (const tuft of this.grass_tufts) {
-        const point = this.project([tuft.x, 0.0, tuft.z]);
-        if (point) {
-          const size = clamp(16.0 * tuft.size / point[2], 1.0, 6.0);
-          this.oval(point[0], point[1], size, size * 0.45, tuft.color);
-        }
+      if (this.weather_blend > 0.01) {
+        ctx.fillStyle = `rgba(14, 26, 32, ${0.24 * this.weather_blend})`;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
       }
+
+      this.drawPuddles();
+      this.drawTankLights();
 
       const faces = [];
       for (const wall of this.walls) {
@@ -1012,6 +1819,8 @@
       for (const enemy of this.enemies) this.addTank(faces, enemy, "#d64a3f");
       faces.sort((a, b) => b.depth - a.depth);
       for (const face of faces) this.poly(face.coords, face.color);
+
+      this.drawTankGlows();
 
       for (const bullet of this.bullets) {
         const head = this.project([bullet.x, bullet.y, bullet.z]);
@@ -1029,18 +1838,23 @@
           bullet.z - dirZ * 1.3,
         ]);
         if (tail) {
-          // Fading, tapering streak so a volley reads as glowing tracers.
-          const segments = 5;
-          for (let step = segments; step >= 0; step--) {
-            const t = step / segments;
-            const sx = tail[0] + (head[0] - tail[0]) * t;
-            const sy = tail[1] + (head[1] - tail[1]) * t;
-            const radius = headRadius * (0.3 + 0.7 * t);
-            const segColor = t > 0.85
-              ? lighten(base, 0.55)
-              : shade(base, 0.4 + 0.5 * t);
-            this.oval(sx, sy, radius, radius, segColor);
-          }
+          const dx = head[0] - tail[0];
+          const dy = head[1] - tail[1];
+          const length = Math.hypot(dx, dy) || 1.0;
+          const nx = -dy / length;
+          const ny = dx / length;
+          const headHalf = headRadius * 0.95;
+          const tailHalf = headRadius * 0.22;
+          ctx.beginPath();
+          ctx.moveTo(head[0] + nx * headHalf, head[1] + ny * headHalf);
+          ctx.lineTo(head[0] - nx * headHalf, head[1] - ny * headHalf);
+          ctx.lineTo(tail[0] - nx * tailHalf, tail[1] - ny * tailHalf);
+          ctx.lineTo(tail[0] + nx * tailHalf, tail[1] + ny * tailHalf);
+          ctx.closePath();
+          ctx.fillStyle = shade(base, 0.72);
+          ctx.fill();
+          this.oval(head[0], head[1], headRadius * 0.9, headRadius * 0.9,
+                    lighten(base, 0.5));
         } else {
           this.oval(head[0], head[1], headRadius, headRadius, lighten(base, 0.4));
         }
@@ -1056,6 +1870,8 @@
 
       this.drawHealthBars();
       this.drawTargetReticle();
+      this.drawRain();
+      this.drawLightning();
       this.drawHud();
     }
 
@@ -1105,6 +1921,168 @@
       }
     }
 
+    // ----------------------------------------------------------------
+    // HUD
+    // ----------------------------------------------------------------
+    drawMinimap() {
+      const ctx = this.ctx;
+      const size = 166;
+      const left = WIDTH - size - 20;
+      const top = 20;
+      const cx = left + size / 2;
+      const cy = top + size / 2;
+      const R = size / 2 - 4;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(8, 16, 14, 0.9)";
+      ctx.fill();
+      ctx.save();
+      ctx.clip();
+
+      const scale = (R - 8) / 28.0;
+      const c = Math.cos(this.player.yaw);
+      const s = Math.sin(this.player.yaw);
+      const mapPoint = (x, z) => {
+        const dx = x - this.player.x;
+        const dz = z - this.player.z;
+        const mx = dx * c - dz * s;
+        const mz = dx * s + dz * c;
+        return [cx + mx * scale, cy - mz * scale];
+      };
+
+      const [bcx, bcy] = mapPoint(0, 0);
+      ctx.beginPath();
+      ctx.arc(bcx, bcy, (WORLD_LIMIT - 0.8) * scale, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(58, 92, 50, 0.45)";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(bcx, bcy, WORLD_LIMIT * scale, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(102, 224, 255, 0.6)";
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      for (const wall of this.walls) {
+        const corners = [
+          [wall.x - wall.w / 2, wall.z - wall.d / 2],
+          [wall.x + wall.w / 2, wall.z - wall.d / 2],
+          [wall.x + wall.w / 2, wall.z + wall.d / 2],
+          [wall.x - wall.w / 2, wall.z + wall.d / 2],
+        ].map(([x, z]) => mapPoint(x, z));
+        ctx.beginPath();
+        ctx.moveTo(corners[0][0], corners[0][1]);
+        for (let i = 1; i < corners.length; i++) {
+          ctx.lineTo(corners[i][0], corners[i][1]);
+        }
+        ctx.closePath();
+        ctx.fillStyle = "#87613f";
+        ctx.fill();
+      }
+
+      for (const enemy of this.enemies) {
+        let [ex, ey] = mapPoint(enemy.x, enemy.z);
+        let dx = ex - cx;
+        let dy = ey - cy;
+        const dist = Math.hypot(dx, dy);
+        let alpha = 1.0;
+        if (dist > R - 8) {
+          const k = (R - 8) / dist;
+          ex = cx + dx * k;
+          ey = cy + dy * k;
+          alpha = 0.55;
+        }
+        ctx.globalAlpha = alpha;
+        if (this.auto_mode && enemy === this.auto_target) {
+          ctx.beginPath();
+          ctx.arc(ex, ey, 6, 0, Math.PI * 2);
+          ctx.strokeStyle = "#ffe36b";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(ex, ey, 3, 0, Math.PI * 2);
+        ctx.fillStyle = "#ff5345";
+        ctx.fill();
+        ctx.globalAlpha = 1.0;
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 8);
+      ctx.lineTo(cx - 6, cy + 6);
+      ctx.lineTo(cx + 6, cy + 6);
+      ctx.closePath();
+      ctx.fillStyle = "#51ed70";
+      ctx.fill();
+
+      ctx.restore();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.strokeStyle = "#718a7a";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      for (let i = 0; i < 8; i++) {
+        const angle = (i / 8) * Math.PI * 2;
+        const inner = R - (i % 2 === 0 ? 8 : 4);
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner);
+        ctx.lineTo(cx + Math.cos(angle) * R, cy + Math.sin(angle) * R);
+        ctx.strokeStyle = "rgba(160, 185, 170, 0.55)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      const northX = cx - Math.sin(this.player.yaw) * (R - 12);
+      const northY = cy - Math.cos(this.player.yaw) * (R - 12);
+      this.label("N", northX, northY, {
+        size: 10,
+        color: "#9fb0a5",
+        align: "center",
+        baseline: "middle",
+      });
+      ctx.restore();
+    }
+
+    drawWeatherHud() {
+      const ctx = this.ctx;
+      const w = 214;
+      const h = 34;
+      const x = WIDTH / 2 - w / 2;
+      const y = 16;
+      const rain = this.weather === "rain";
+      const accent = rain ? "#a9d9ff" : "#ffe08a";
+      const label = rain ? "🌧  下雨" : "☀  晴朗";
+      const remaining = Math.max(0, this.weather_timer);
+      const minutes = Math.floor(remaining / 60);
+      const seconds = Math.floor(remaining % 60);
+
+      this.roundRect(x, y, w, h, 10);
+      ctx.fillStyle = "rgba(10, 20, 18, 0.8)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(140, 170, 155, 0.5)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      this.label(`${label}   ${minutes}:${String(seconds).padStart(2, "0")}`,
+                 WIDTH / 2, y + 15, {
+                   size: 13,
+                   color: accent,
+                   align: "center",
+                   baseline: "middle",
+                 });
+
+      const progress = 1.0 - remaining / WEATHER_DURATION;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+      ctx.fillRect(x + 14, y + h - 7, w - 28, 3);
+      ctx.fillStyle = accent;
+      ctx.fillRect(x + 14, y + h - 7, (w - 28) * progress, 3);
+    }
+
     drawHud() {
       const ctx = this.ctx;
       ctx.fillStyle = "#10201a";
@@ -1141,51 +2119,16 @@
                    { size: 13, family: "mono", color: "#8fd4ff", align: "right" });
       }
 
-      // Minimap
-      const mapSize = 166;
-      const left = WIDTH - mapSize - 20;
-      const top = 20;
-      ctx.fillStyle = "#101a18";
-      ctx.fillRect(left, top, mapSize, mapSize);
-      ctx.strokeStyle = "#718a7a";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(left, top, mapSize, mapSize);
-      const scale = (mapSize - 12) / (WORLD_LIMIT * 2);
-      const mapPoint = (x, z) => [
-        left + mapSize / 2 + x * scale,
-        top + mapSize / 2 - z * scale,
-      ];
-
-      for (const wall of this.walls) {
-        const [x1, y1] = mapPoint(wall.x - wall.w / 2, wall.z + wall.d / 2);
-        const [x2, y2] = mapPoint(wall.x + wall.w / 2, wall.z - wall.d / 2);
-        ctx.fillStyle = "#87613f";
-        ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2),
-                     Math.abs(x2 - x1), Math.abs(y2 - y1));
-      }
-
-      const [px, py] = mapPoint(this.player.x, this.player.z);
-      if (this.player.flying) {
-        const ring = 5 + 10 * (this.player.altitude / FLY_MAX_ALT);
-        this.oval(px, py, ring, ring, null, { stroke: "#8fd4ff", width: 2 });
-      }
-      this.oval(px, py, 4, 4, "#51ed70");
-
-      for (const enemy of this.enemies) {
-        const [ex, ey] = mapPoint(enemy.x, enemy.z);
-        if (this.auto_mode && enemy === this.auto_target) {
-          this.oval(ex, ey, 7, 7, null, { stroke: "#ffe36b", width: 2 });
-        }
-        this.oval(ex, ey, 3, 3, "#ff5345");
-      }
+      this.drawWeatherHud();
+      this.drawMinimap();
 
       let instructions;
       if (this.player.flying) {
         instructions = "飞行中: W/S 前后   A/D 转向   SPACE 上升   SHIFT 下降   炮塔自动索敌开火   F 落地";
       } else if (this.auto_mode) {
-        instructions = "W/S 驾驶   A/D 转向   自动索敌/开火/闪避中   T 手动   F 起飞   P 暂停";
+        instructions = "W/S 驾驶   A/D 转向   自动索敌/开火/闪避中   T 手动   Y 天气   F 起飞   P 暂停";
       } else {
-        instructions = "W/S 驾驶   A/D 转向   ←/→ 或 Q/E 转炮塔   SPACE 开火   T 自动   F 起飞   P 暂停";
+        instructions = "W/S 驾驶   A/D 转向   ←/→ 或 Q/E 转炮塔   SPACE 开火   T 自动   Y 天气   F 起飞   P 暂停";
       }
       this.label(instructions, WIDTH / 2, HEIGHT - 24,
                  { size: 13, color: "#f4f2d5", align: "center", baseline: "middle" });

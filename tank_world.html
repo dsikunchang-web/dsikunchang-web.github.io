@@ -155,6 +155,97 @@
     .touch-row { gap: 6px; }
     #btn-restart { bottom: calc(150px + env(safe-area-inset-bottom)); }
   }
+
+  /* ---- mode select ---- */
+  #mode-select {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 22px;
+    overflow: auto;
+    background: radial-gradient(circle at 50% 30%, rgba(18, 42, 34, .93), rgba(4, 10, 8, .97));
+  }
+  #mode-select.hidden { display: none; }
+  .mode-card {
+    width: min(760px, 100%);
+    padding: 30px 28px 24px;
+    border-radius: 24px;
+    border: 1px solid rgba(160, 210, 185, .28);
+    background: linear-gradient(160deg, rgba(20, 38, 31, .96), rgba(9, 18, 15, .97));
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .55);
+    text-align: center;
+  }
+  .mode-kicker {
+    font-size: 11px;
+    letter-spacing: .3em;
+    color: #86b69e;
+    font-weight: 700;
+  }
+  .mode-title {
+    margin: 8px 0 4px;
+    font-size: 32px;
+    color: #eef5e9;
+    letter-spacing: .02em;
+  }
+  .mode-sub {
+    margin: 0;
+    font-size: 14px;
+    color: #a9c4b5;
+  }
+  .mode-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin-top: 24px;
+  }
+  .mode-btn {
+    position: relative;
+    padding: 20px 16px 18px;
+    border-radius: 18px;
+    border: 1.5px solid rgba(160, 210, 185, .28);
+    background: rgba(22, 42, 34, .7);
+    color: #eef5e9;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .15s, background .15s, transform .15s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mode-btn:hover {
+    border-color: rgba(150, 230, 185, .7);
+    background: rgba(30, 56, 44, .85);
+    transform: translateY(-2px);
+  }
+  .mode-btn:focus-visible { outline: 2px solid #7ee0a1; outline-offset: 3px; }
+  .mode-btn.recommended {
+    border-color: rgba(120, 230, 160, .7);
+    box-shadow: 0 0 0 1px rgba(120, 230, 160, .2), 0 12px 30px rgba(0, 0, 0, .25);
+  }
+  .mode-icon { display: block; font-size: 36px; line-height: 1; }
+  .mode-name { display: block; margin-top: 10px; font-size: 18px; font-weight: 700; }
+  .mode-help { display: block; margin-top: 7px; font-size: 12px; line-height: 1.5; color: #a9c4b5; }
+  .mode-badge {
+    display: none;
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: #6fe0a0;
+    color: #082014;
+    font-size: 10px;
+    font-weight: 800;
+  }
+  .mode-btn.recommended .mode-badge { display: inline-block; }
+  .mode-note { margin: 16px 0 0; font-size: 11px; color: #7f9c8d; }
+  @media (max-width: 640px) {
+    .mode-card { padding: 24px 20px 20px; }
+    .mode-title { font-size: 26px; }
+    .mode-buttons { grid-template-columns: 1fr; }
+    .mode-icon { font-size: 30px; }
+  }
 </style>
 </head>
 <body>
@@ -178,6 +269,28 @@
   </div>
   <button type="button" id="btn-restart">↻ 重新开始</button>
   <div id="rotate-hint">↻ 横屏操作更舒服</div>
+</div>
+<div id="mode-select">
+  <div class="mode-card">
+    <div class="mode-kicker">TANK WORLD 3D</div>
+    <h1 class="mode-title">坦克世界 3D</h1>
+    <p class="mode-sub">选择操作方式，进入战场</p>
+    <div class="mode-buttons">
+      <button type="button" id="mode-desktop" class="mode-btn">
+        <span class="mode-icon">💻</span>
+        <span class="mode-name">电脑 · 键盘</span>
+        <span class="mode-help">W/S 驾驶 · A/D 转向<br>空格开火 · F 飞行</span>
+        <span class="mode-badge">推荐</span>
+      </button>
+      <button type="button" id="mode-touch" class="mode-btn">
+        <span class="mode-icon">📱</span>
+        <span class="mode-name">平板 / 手机 · 触屏</span>
+        <span class="mode-help">左侧摇杆驾驶<br>右侧按钮开火 / 炮塔</span>
+        <span class="mode-badge">推荐</span>
+      </button>
+    </div>
+    <p class="mode-note">选错了？刷新页面可以重新选择。</p>
+  </div>
 </div>
 <script>
 (() => {
@@ -381,6 +494,7 @@
       this.keys = new Set();
       this.touch = { drive: 0.0, turn: 0.0 };
       this.touch_mode = false;
+      this.menu_open = true;
       this.lastTime = performance.now();
       this.camera = null;
       this.horizonY = HEIGHT * 0.2;
@@ -424,6 +538,7 @@
     }
 
     onKeyDown(event) {
+      if (this.menu_open) return;
       const key = mapKey(event);
       if (!key) return;
       if (GAME_KEYS.has(key)) event.preventDefault();
@@ -1243,7 +1358,7 @@
     }
 
     updateGame(dt) {
-      if (this.paused || this.game_over) return;
+      if (this.paused || this.game_over || this.menu_open) return;
       this.updateWeather(dt);
       this.updatePlayer(dt);
       this.updateEnemies(dt);
@@ -2339,15 +2454,11 @@
   function setupTouchControls(game) {
     const forced = new URLSearchParams(location.search).get("touch") === "1";
     const mobileUA = /Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(navigator.userAgent);
-    const isTouch = forced ||
+    const prefersTouch = forced ||
       mobileUA ||
       window.matchMedia("(pointer: coarse)").matches ||
       navigator.maxTouchPoints > 0 ||
       "ontouchstart" in window;
-    if (!isTouch) return;
-
-    game.touch_mode = true;
-    document.body.classList.add("touch");
 
     const ui = document.getElementById("touch-ui");
     const joystick = document.getElementById("joystick");
@@ -2471,13 +2582,43 @@
     window.addEventListener("orientationchange", () => {
       setTimeout(updateLabels, 250);
     });
+
+    const modeSelect = document.getElementById("mode-select");
+    const desktopBtn = document.getElementById("mode-desktop");
+    const touchBtn = document.getElementById("mode-touch");
+
+    function selectMode(mode) {
+      const touch = mode === "touch";
+      game.menu_open = false;
+      modeSelect.classList.add("hidden");
+      document.body.classList.toggle("touch", touch);
+      game.touch_mode = touch;
+      game.touch.drive = 0.0;
+      game.touch.turn = 0.0;
+      stick.style.transform = "translate(-50%, -50%)";
+      game.resetGame();
+      updateLabels();
+      canvas.focus();
+    }
+
+    desktopBtn.addEventListener("click", () => selectMode("desktop"));
+    touchBtn.addEventListener("click", () => selectMode("touch"));
+    if (prefersTouch) touchBtn.classList.add("recommended");
+    else desktopBtn.classList.add("recommended");
+
+    if (forced) {
+      selectMode("touch");
+    } else {
+      setTimeout(() => {
+        (prefersTouch ? touchBtn : desktopBtn).focus();
+      }, 80);
+    }
   }
 
   const canvas = document.getElementById("game");
   const game = new TankGame(canvas);
   window.game = game;
   setupTouchControls(game);
-  canvas.focus();
 })();
 </script>
 </body>

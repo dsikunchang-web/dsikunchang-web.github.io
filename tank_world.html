@@ -10,7 +10,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>坦克世界 3D / Tank World 3D</title>
 <style>
   * { box-sizing: border-box; }
@@ -21,6 +21,7 @@
     align-items: center;
     justify-content: center;
     overflow: hidden;
+    overscroll-behavior: none;
     font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
   }
   #game {
@@ -33,11 +34,151 @@
     outline: none;
     touch-action: none;
   }
+
+  /* ---- touch controls ---- */
+  #touch-ui {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    font-family: "Helvetica Neue", Helvetica, Arial, "PingFang SC", sans-serif;
+  }
+  body.touch #touch-ui { display: block; }
+  #joystick {
+    position: absolute;
+    left: max(14px, env(safe-area-inset-left));
+    bottom: calc(30px + env(safe-area-inset-bottom));
+    width: 132px;
+    height: 132px;
+    border-radius: 50%;
+    background: rgba(8, 18, 15, .32);
+    border: 2px solid rgba(180, 220, 200, .42);
+    pointer-events: auto;
+    touch-action: none;
+  }
+  #joystick .stick {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: rgba(150, 220, 180, .55);
+    border: 2px solid rgba(255, 255, 255, .7);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+  #touch-actions {
+    position: absolute;
+    right: max(14px, env(safe-area-inset-right));
+    bottom: calc(26px + env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-end;
+    pointer-events: none;
+  }
+  .touch-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .tbtn {
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    background: rgba(8, 18, 15, .5);
+    border: 1.5px solid rgba(180, 220, 200, .55);
+    color: #eef4e8;
+    font-size: 13px;
+    font-weight: bold;
+    line-height: 1.05;
+    pointer-events: auto;
+    touch-action: none;
+    cursor: pointer;
+    padding: 0;
+  }
+  .tbtn.big {
+    width: 78px;
+    height: 78px;
+    font-size: 16px;
+    background: rgba(125, 45, 32, .58);
+    border-color: rgba(255, 175, 145, .8);
+  }
+  .tbtn.active {
+    background: rgba(110, 200, 145, .55);
+    border-color: rgba(200, 255, 215, .9);
+  }
+  .tbtn.hidden { display: none; }
+  #btn-restart {
+    display: none;
+    position: absolute;
+    left: 50%;
+    bottom: calc(180px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    padding: 12px 24px;
+    border-radius: 16px;
+    background: rgba(125, 30, 25, .9);
+    border: 1px solid #ff9a88;
+    color: #ffffff;
+    font-size: 17px;
+    font-weight: bold;
+    pointer-events: auto;
+    touch-action: none;
+  }
+  #btn-restart.show { display: block; }
+  #rotate-hint {
+    display: none;
+    position: absolute;
+    top: calc(12px + env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 6px 12px;
+    border-radius: 20px;
+    background: rgba(8, 18, 15, .55);
+    color: #dcebe0;
+    font-size: 13px;
+  }
+  @media (orientation: portrait) {
+    body.touch #rotate-hint { display: block; }
+  }
+  @media (max-width: 760px), (max-height: 500px) {
+    #joystick { width: 112px; height: 112px; }
+    #joystick .stick { width: 48px; height: 48px; }
+    .tbtn { width: 46px; height: 46px; font-size: 12px; }
+    .tbtn.big { width: 68px; height: 68px; font-size: 14px; }
+    .touch-row { gap: 6px; }
+    #btn-restart { bottom: calc(150px + env(safe-area-inset-bottom)); }
+  }
 </style>
 </head>
 <body>
 <canvas id="game" width="1180" height="760" tabindex="0"
         aria-label="坦克世界 3D：W/S 驾驶，A/D 转向，空格开火，F 飞行，T 自动战斗"></canvas>
+<div id="touch-ui">
+  <div id="joystick" aria-label="移动摇杆"><div class="stick"></div></div>
+  <div id="touch-actions">
+    <div class="touch-row">
+      <button type="button" id="btn-turret-left" class="tbtn" data-key="q" aria-label="炮塔左转">◀</button>
+      <button type="button" id="btn-fire" class="tbtn big" data-key="space" aria-label="开火">开火</button>
+      <button type="button" id="btn-turret-right" class="tbtn" data-key="e" aria-label="炮塔右转">▶</button>
+    </div>
+    <div class="touch-row">
+      <button type="button" id="btn-descend" class="tbtn hidden" data-key="shift" aria-label="下降">下降</button>
+      <button type="button" id="btn-flight" class="tbtn" aria-label="切换飞行">✈</button>
+      <button type="button" id="btn-auto" class="tbtn" aria-label="自动战斗开关">AUTO</button>
+      <button type="button" id="btn-pause" class="tbtn" aria-label="暂停">⏸</button>
+      <button type="button" id="btn-weather" class="tbtn" aria-label="切换天气">☀</button>
+    </div>
+  </div>
+  <button type="button" id="btn-restart">↻ 重新开始</button>
+  <div id="rotate-hint">↻ 横屏操作更舒服</div>
+</div>
 <script>
 (() => {
   "use strict";
@@ -238,6 +379,8 @@
       this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
       this.keys = new Set();
+      this.touch = { drive: 0.0, turn: 0.0 };
+      this.touch_mode = false;
       this.lastTime = performance.now();
       this.camera = null;
       this.horizonY = HEIGHT * 0.2;
@@ -903,8 +1046,10 @@
     // ----------------------------------------------------------------
     updatePlayer(dt) {
       const player = this.player;
-      const turn = (this.keys.has("d") ? 1 : 0) - (this.keys.has("a") ? 1 : 0);
-      const drive = (this.keys.has("w") ? 1 : 0) - (this.keys.has("s") ? 1 : 0);
+      const keyTurn = (this.keys.has("d") ? 1 : 0) - (this.keys.has("a") ? 1 : 0);
+      const keyDrive = (this.keys.has("w") ? 1 : 0) - (this.keys.has("s") ? 1 : 0);
+      const turn = clamp(keyTurn + (this.touch ? this.touch.turn : 0.0), -1.0, 1.0);
+      const drive = clamp(keyDrive + (this.touch ? this.touch.drive : 0.0), -1.0, 1.0);
       const turretTurn =
         ((this.keys.has("right") || this.keys.has("e")) ? 1 : 0) -
         ((this.keys.has("left") || this.keys.has("q")) ? 1 : 0);
@@ -2111,7 +2256,8 @@
       const autoColor = this.auto_mode ? "#8fd4ff" : "#7d8a80";
       const autoText = this.auto_mode
         ? "AUTO  地面自动索敌/开火/闪避：开"
-        : "AUTO  地面自动战斗：关（按 T 开启）";
+        : (this.touch_mode ? "AUTO  自动战斗：关（点 AUTO 开启）"
+                           : "AUTO  地面自动战斗：关（按 T 开启）");
       this.label(autoText, 30, 108, { size: 10, color: autoColor });
 
       if (this.player.flying) {
@@ -2123,15 +2269,19 @@
       this.drawMinimap();
 
       let instructions;
-      if (this.player.flying) {
+      if (this.touch_mode) {
+        instructions = "";
+      } else if (this.player.flying) {
         instructions = "飞行中: W/S 前后   A/D 转向   SPACE 上升   SHIFT 下降   炮塔自动索敌开火   F 落地";
       } else if (this.auto_mode) {
         instructions = "W/S 驾驶   A/D 转向   自动索敌/开火/闪避中   T 手动   Y 天气   F 起飞   P 暂停";
       } else {
         instructions = "W/S 驾驶   A/D 转向   ←/→ 或 Q/E 转炮塔   SPACE 开火   T 自动   Y 天气   F 起飞   P 暂停";
       }
-      this.label(instructions, WIDTH / 2, HEIGHT - 24,
-                 { size: 13, color: "#f4f2d5", align: "center", baseline: "middle" });
+      if (instructions) {
+        this.label(instructions, WIDTH / 2, HEIGHT - 24,
+                   { size: 13, color: "#f4f2d5", align: "center", baseline: "middle" });
+      }
 
       ctx.strokeStyle = "#f5f1d5";
       ctx.lineWidth = 2;
@@ -2155,7 +2305,8 @@
         ctx.globalAlpha = 1;
         this.label("PAUSED", WIDTH / 2, HEIGHT / 2 - 28,
                    { size: 36, color: "#ffffff", align: "center", baseline: "middle" });
-        this.label("按 P 继续", WIDTH / 2, HEIGHT / 2 + 28,
+        this.label(this.touch_mode ? "点 ▶ 继续" : "按 P 继续",
+                   WIDTH / 2, HEIGHT / 2 + 28,
                    { size: 30, color: "#ffffff", align: "center", baseline: "middle" });
       }
       if (this.game_over) {
@@ -2165,8 +2316,11 @@
         ctx.globalAlpha = 1;
         this.label("GAME OVER", WIDTH / 2, HEIGHT / 2 - 25,
                    { size: 46, color: "#ff5848", align: "center", baseline: "middle" });
-        this.label(`最终得分 ${this.score}  ·  按 R 重新开始`, WIDTH / 2, HEIGHT / 2 + 38,
-                   { size: 19, color: "#ffffff", align: "center", baseline: "middle" });
+        if (!this.touch_mode) {
+          this.label(`最终得分 ${this.score}  ·  按 R 重新开始`,
+                     WIDTH / 2, HEIGHT / 2 + 38,
+                     { size: 19, color: "#ffffff", align: "center", baseline: "middle" });
+        }
       }
     }
 
@@ -2182,9 +2336,147 @@
     }
   }
 
+  function setupTouchControls(game) {
+    const forced = new URLSearchParams(location.search).get("touch") === "1";
+    const mobileUA = /Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(navigator.userAgent);
+    const isTouch = forced ||
+      mobileUA ||
+      window.matchMedia("(pointer: coarse)").matches ||
+      navigator.maxTouchPoints > 0 ||
+      "ontouchstart" in window;
+    if (!isTouch) return;
+
+    game.touch_mode = true;
+    document.body.classList.add("touch");
+
+    const ui = document.getElementById("touch-ui");
+    const joystick = document.getElementById("joystick");
+    const stick = joystick.querySelector(".stick");
+    const fireBtn = document.getElementById("btn-fire");
+    const descendBtn = document.getElementById("btn-descend");
+    const autoBtn = document.getElementById("btn-auto");
+    const pauseBtn = document.getElementById("btn-pause");
+    const weatherBtn = document.getElementById("btn-weather");
+    const restartBtn = document.getElementById("btn-restart");
+
+    let joystickPointer = null;
+    const resetJoystick = () => {
+      game.touch.turn = 0.0;
+      game.touch.drive = 0.0;
+      stick.style.transform = "translate(-50%, -50%)";
+    };
+    const moveJoystick = (event) => {
+      const rect = joystick.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      let dx = (event.clientX - centerX) / (rect.width * 0.42);
+      let dy = (event.clientY - centerY) / (rect.height * 0.42);
+      const length = Math.hypot(dx, dy);
+      if (length > 1.0) {
+        dx /= length;
+        dy /= length;
+      }
+      const magnitude = Math.hypot(dx, dy);
+      const deadZone = 0.14;
+      if (magnitude < deadZone) {
+        game.touch.turn = 0.0;
+        game.touch.drive = 0.0;
+      } else {
+        const scale = (magnitude - deadZone) / (1.0 - deadZone);
+        game.touch.turn = (dx / magnitude) * scale;
+        game.touch.drive = (-dy / magnitude) * scale;
+      }
+      stick.style.transform =
+        `translate(-50%, -50%) translate(${dx * 38}px, ${dy * 38}px)`;
+    };
+
+    joystick.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      joystickPointer = event.pointerId;
+      try { joystick.setPointerCapture(event.pointerId); } catch (error) { /* ignore */ }
+      moveJoystick(event);
+    });
+    joystick.addEventListener("pointermove", (event) => {
+      if (event.pointerId !== joystickPointer) return;
+      event.preventDefault();
+      moveJoystick(event);
+    });
+    const endJoystick = (event) => {
+      if (joystickPointer !== null && event.pointerId !== joystickPointer) return;
+      joystickPointer = null;
+      resetJoystick();
+    };
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      joystick.addEventListener(type, endJoystick);
+    }
+
+    for (const button of ui.querySelectorAll("[data-key]")) {
+      const key = button.dataset.key;
+      let pointerId = null;
+      button.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        pointerId = event.pointerId;
+        try { button.setPointerCapture(event.pointerId); } catch (error) { /* ignore */ }
+        game.keys.add(key);
+        button.classList.add("active");
+        if (key === "space" && navigator.vibrate) navigator.vibrate(8);
+      });
+      const release = (event) => {
+        if (pointerId !== null && event.pointerId !== pointerId) return;
+        pointerId = null;
+        game.keys.delete(key);
+        button.classList.remove("active");
+      };
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+        button.addEventListener(type, release);
+      }
+    }
+
+    const bindAction = (button, action) => {
+      button.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        button.classList.add("active");
+        action();
+        updateLabels();
+      });
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+        button.addEventListener(type, () => button.classList.remove("active"));
+      }
+    };
+    bindAction(document.getElementById("btn-flight"), () => game.toggleFlight());
+    bindAction(autoBtn, () => game.toggleAuto());
+    bindAction(pauseBtn, () => {
+      if (!game.game_over) game.paused = !game.paused;
+    });
+    bindAction(weatherBtn, () => game.toggleWeatherPreview());
+    bindAction(restartBtn, () => game.resetGame());
+
+    ui.addEventListener("contextmenu", (event) => event.preventDefault());
+
+    function updateLabels() {
+      const flying = !!(game.player && game.player.flying);
+      fireBtn.textContent = flying ? "上升" : "开火";
+      descendBtn.classList.toggle("hidden", !flying);
+      autoBtn.classList.toggle("active", !!game.auto_mode);
+      pauseBtn.textContent = game.paused ? "▶" : "⏸";
+      weatherBtn.textContent = game.weather === "rain" ? "🌧" : "☀";
+      restartBtn.classList.toggle("show", !!game.game_over);
+    }
+    updateLabels();
+    setInterval(updateLabels, 150);
+
+    window.addEventListener("orientationchange", () => {
+      setTimeout(updateLabels, 250);
+    });
+  }
+
   const canvas = document.getElementById("game");
   const game = new TankGame(canvas);
   window.game = game;
+  setupTouchControls(game);
   canvas.focus();
 })();
 </script>

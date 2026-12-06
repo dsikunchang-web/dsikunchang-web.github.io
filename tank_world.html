@@ -479,6 +479,7 @@
   const SUN_ELEVATION = 0.12;
 
   const LAN_RELOAD = 0.22;
+  const WALL_RESPAWN = 4.5;
   const LAN_HEALTH = 5;
   const LAN_KILLS_TO_WIN = 10;
   const LAN_RESPAWN = 2.5;
@@ -1003,7 +1004,8 @@
       ];
       layout.forEach(([x, z, width, depth, height], index) => {
         this.walls.push({
-          x, z, w: width, d: depth, h: height, hp: 2,
+          x, z, w: width, d: depth, h: height,
+          hp: 2, max_hp: 2, respawn_timer: 0.0,
           color: index % 2 ? "#9a6940" : "#a97748",
         });
       });
@@ -1277,6 +1279,7 @@
     positionClear(x, z, radius) {
       if (Math.hypot(x, z) > WORLD_LIMIT - radius) return false;
       for (const wall of this.walls) {
+        if (wall.hp <= 0) continue;
         const closestX = clamp(x, wall.x - wall.w / 2, wall.x + wall.w / 2);
         const closestZ = clamp(z, wall.z - wall.d / 2, wall.z + wall.d / 2);
         if ((x - closestX) ** 2 + (z - closestZ) ** 2 < radius ** 2) {
@@ -1643,12 +1646,43 @@
 
     wallAt(x, z) {
       for (const wall of this.walls) {
+        if (wall.hp <= 0) continue;
         if (wall.x - wall.w / 2 <= x && x <= wall.x + wall.w / 2 &&
             wall.z - wall.d / 2 <= z && z <= wall.z + wall.d / 2) {
           return wall;
         }
       }
       return null;
+    }
+
+    wallOccupied(wall) {
+      const margin = 1.0;
+      const tanks = this.lan.active
+        ? this.lan.players.filter((player) => player.alive)
+        : [this.player, ...this.enemies];
+      for (const tank of tanks) {
+        if (!tank) continue;
+        if (Math.abs(tank.x - wall.x) < wall.w / 2 + margin &&
+            Math.abs(tank.z - wall.z) < wall.d / 2 + margin) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    updateWalls(dt) {
+      for (const wall of this.walls) {
+        if (wall.hp > 0) continue;
+        wall.respawn_timer = Math.max(0.0, (wall.respawn_timer || 0.0) - dt);
+        if (wall.respawn_timer > 0.0) continue;
+        if (this.wallOccupied(wall)) {
+          wall.respawn_timer = 0.5;
+          continue;
+        }
+        wall.hp = wall.max_hp || 2;
+        wall.respawn_timer = 0.0;
+        this.makeParticles(wall.x, 0.35, wall.z, "#c9a36a", 14);
+      }
     }
 
     updateBullets(dt) {
@@ -1668,6 +1702,10 @@
           const wall = this.wallAt(bullet.x, bullet.z);
           if (wall && bullet.y < wall.h) {
             wall.hp -= 1;
+            if (wall.hp <= 0) {
+              wall.hp = 0;
+              wall.respawn_timer = WALL_RESPAWN;
+            }
             this.makeParticles(bullet.x, 0.8, bullet.z, "#d6a166", 12);
             hit = true;
             break;
@@ -1694,7 +1732,6 @@
         this.score += 100;
       }
       this.enemies = this.enemies.filter((enemy) => enemy.health > 0);
-      this.walls = this.walls.filter((wall) => wall.hp > 0);
       this.bullets = this.bullets.filter((bullet) =>
         bullet.life > 0 && Math.abs(bullet.x) < 30 && Math.abs(bullet.z) < 30);
     }
@@ -1828,6 +1865,7 @@
       }
       this.separateLanPlayers();
       this.updateLanBullets(dt);
+      this.updateWalls(dt);
       this.updateParticles(dt);
     }
 
@@ -1918,6 +1956,10 @@
           const wall = this.wallAt(bullet.x, bullet.z);
           if (wall && bullet.y < wall.h) {
             wall.hp -= 1;
+            if (wall.hp <= 0) {
+              wall.hp = 0;
+              wall.respawn_timer = WALL_RESPAWN;
+            }
             this.makeParticles(bullet.x, 0.8, bullet.z, "#d6a166", 12);
             hit = true;
             break;
@@ -1935,7 +1977,6 @@
         bullet.life -= dt;
         if (hit) bullet.life = 0.0;
       }
-      this.walls = this.walls.filter((wall) => wall.hp > 0);
       this.bullets = this.bullets.filter((bullet) =>
         bullet.life > 0 && Math.abs(bullet.x) < 30 && Math.abs(bullet.z) < 30);
     }
@@ -1967,7 +2008,9 @@
         })),
         walls: this.walls.map((wall) => ({
           x: wall.x, z: wall.z, w: wall.w, d: wall.d,
-          h: wall.h, hp: wall.hp, color: wall.color,
+          h: wall.h, hp: wall.hp, max_hp: wall.max_hp || 2,
+          respawn: +(wall.respawn_timer || 0).toFixed(1),
+          color: wall.color,
         })),
         weather: {
           kind: this.weather,
@@ -2104,6 +2147,7 @@
       this.updatePlayer(dt);
       this.updateEnemies(dt);
       this.updateBullets(dt);
+      this.updateWalls(dt);
       this.updateParticles(dt);
 
       if (this.player.health <= 0) {
@@ -2615,6 +2659,7 @@
       }
 
       for (const wall of this.walls) {
+        if (wall.hp <= 0) continue;
         const ox = sx * (wall.h * 0.45);
         const oz = sz * (wall.h * 0.45);
         const corners = [
@@ -2818,6 +2863,7 @@
 
       const faces = [];
       for (const wall of this.walls) {
+        if (wall.hp <= 0) continue;
         this.addBox(faces, [wall.x, wall.h / 2, wall.z],
                     [wall.w, wall.h, wall.d], 0.0, wall.color);
       }
@@ -3014,6 +3060,7 @@
       ctx.setLineDash([]);
 
       for (const wall of this.walls) {
+        if (wall.hp <= 0) continue;
         const corners = [
           [wall.x - wall.w / 2, wall.z - wall.d / 2],
           [wall.x + wall.w / 2, wall.z - wall.d / 2],

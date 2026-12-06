@@ -690,6 +690,11 @@
         moved: 0.0,
         startTime: 0.0,
         lastTap: 0.0,
+        longPressTimer: null,
+        pendingPointer: null,
+        pendingX: 0.0,
+        pendingY: 0.0,
+        pendingMoved: 0.0,
       };
       this.time = 0;
       this.glowSprites = {
@@ -725,8 +730,12 @@
       window.addEventListener("keyup", (event) => this.onKeyUp(event));
       window.addEventListener("blur", () => {
         this.keys.clear();
+        if (this.view.longPressTimer !== null) clearTimeout(this.view.longPressTimer);
+        this.view.longPressTimer = null;
+        this.view.pendingPointer = null;
         this.view.lookPointer = null;
         this.view.lookType = null;
+        this.canvas.style.cursor = "default";
       });
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) this.lastTime = performance.now();
@@ -804,7 +813,35 @@
 
     onViewPointerDown(event) {
       if (this.menu_open || this.paused || this.game_over) return;
-      if (this.view.lookPointer !== null) return;
+      if (this.view.lookPointer !== null || this.view.pendingPointer !== null) return;
+
+      // Mac 触控板/单键鼠标：按住左键约 0.25 秒，再拖动 = 转视角
+      if (event.pointerType === "mouse" && event.button === 0) {
+        const pointerId = event.pointerId;
+        this.view.pendingPointer = pointerId;
+        this.view.pendingX = event.clientX;
+        this.view.pendingY = event.clientY;
+        this.view.pendingMoved = 0.0;
+        try { this.canvas.setPointerCapture(pointerId); } catch (error) { /* ignore */ }
+        this.view.longPressTimer = setTimeout(() => {
+          this.view.longPressTimer = null;
+          if (this.view.pendingPointer !== pointerId) return;
+          if (this.menu_open || this.paused || this.game_over) {
+            this.view.pendingPointer = null;
+            return;
+          }
+          this.view.pendingPointer = null;
+          this.view.lookPointer = pointerId;
+          this.view.lookType = "mouse";
+          this.view.lastX = this.view.pendingX;
+          this.view.lastY = this.view.pendingY;
+          this.view.moved = 0.0;
+          this.view.startTime = performance.now();
+          this.canvas.style.cursor = "grabbing";
+        }, 240);
+        return;
+      }
+
       const rightMouse = event.pointerType === "mouse" && event.button === 2;
       const touch = event.pointerType === "touch" || event.pointerType === "pen";
       if (!rightMouse && !touch) return;
@@ -815,10 +852,25 @@
       this.view.lastY = event.clientY;
       this.view.moved = 0.0;
       this.view.startTime = performance.now();
+      if (rightMouse) this.canvas.style.cursor = "grabbing";
       try { this.canvas.setPointerCapture(event.pointerId); } catch (error) { /* ignore */ }
     }
 
     onViewPointerMove(event) {
+      if (event.pointerId === this.view.pendingPointer) {
+        const dx = event.clientX - this.view.pendingX;
+        const dy = event.clientY - this.view.pendingY;
+        this.view.pendingMoved += Math.abs(dx) + Math.abs(dy);
+        this.view.pendingX = event.clientX;
+        this.view.pendingY = event.clientY;
+        if (this.view.pendingMoved > 12.0) {
+          if (this.view.longPressTimer !== null) clearTimeout(this.view.longPressTimer);
+          this.view.longPressTimer = null;
+          this.view.pendingPointer = null;
+          try { this.canvas.releasePointerCapture(event.pointerId); } catch (error) { /* ignore */ }
+        }
+        return;
+      }
       if (event.pointerId !== this.view.lookPointer) return;
       if (this.menu_open || this.paused || this.game_over) {
         this.onViewPointerUp(event);
@@ -837,12 +889,20 @@
     }
 
     onViewPointerUp(event) {
+      if (event.pointerId === this.view.pendingPointer) {
+        if (this.view.longPressTimer !== null) clearTimeout(this.view.longPressTimer);
+        this.view.longPressTimer = null;
+        this.view.pendingPointer = null;
+        try { this.canvas.releasePointerCapture(event.pointerId); } catch (error) { /* ignore */ }
+        return;
+      }
       if (event.pointerId !== this.view.lookPointer) return;
       const isTouch = this.view.lookType !== "mouse";
       const duration = performance.now() - this.view.startTime;
       const moved = this.view.moved;
       this.view.lookPointer = null;
       this.view.lookType = null;
+      this.canvas.style.cursor = "default";
       try { this.canvas.releasePointerCapture(event.pointerId); } catch (error) { /* ignore */ }
       if (isTouch && moved < 10.0 && duration < 300.0) {
         const now = performance.now();
@@ -906,8 +966,12 @@
         this.view.yaw = this.player.yaw;
         this.view.pitch = VIEW_DEFAULT_PITCH;
         this.view.initialized = true;
+        if (this.view.longPressTimer !== null) clearTimeout(this.view.longPressTimer);
+        this.view.longPressTimer = null;
+        this.view.pendingPointer = null;
         this.view.lookPointer = null;
         this.view.lookType = null;
+        this.canvas.style.cursor = "default";
       }
 
       this.weather = "sunny";
@@ -3132,7 +3196,7 @@
         this.label("W/S 移动   A/D 转向   ←/→ 或 Q/E 炮塔   SPACE 开火",
                    WIDTH / 2, HEIGHT - 24,
                    { size: 13, color: "#f4f2d5", align: "center", baseline: "middle" });
-        this.label("右键拖动 转视角 · C 回正",
+        this.label("右键拖动 / 左键长按拖动 转视角 · C 回正",
                    WIDTH / 2, HEIGHT - 46,
                    { size: 11, color: "#b9cfc2", align: "center", baseline: "middle" });
       } else {
@@ -3233,7 +3297,7 @@
                    WIDTH / 2, HEIGHT - 24,
                    { size: 12, color: "#f4f2d5", align: "center", baseline: "middle" });
       } else {
-        this.label("右键拖动 转视角 · C 回正",
+        this.label("右键拖动 / 左键长按拖动 转视角 · C 回正",
                    WIDTH / 2, HEIGHT - 46,
                    { size: 11, color: "#b9cfc2", align: "center", baseline: "middle" });
       }

@@ -246,6 +246,116 @@
     .mode-buttons { grid-template-columns: 1fr; }
     .mode-icon { font-size: 30px; }
   }
+
+  /* ---- LAN free-for-all ---- */
+  .mode-btn.wide {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 52px 1fr;
+    column-gap: 14px;
+    align-items: center;
+    text-align: left;
+    padding: 14px 18px;
+  }
+  .mode-btn.wide .mode-icon { font-size: 28px; grid-row: span 2; }
+  .mode-btn.wide .mode-name { margin-top: 0; }
+  .mode-btn.wide .mode-help { margin-top: 4px; }
+  .mode-btn[hidden] { display: none; }
+  #lan-lobby, #lan-result {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    overflow: auto;
+    background: rgba(4, 10, 8, .92);
+  }
+  #lan-result { z-index: 56; background: rgba(3, 8, 6, .85); }
+  #lan-lobby.hidden, #lan-result.hidden { display: none; }
+  .lan-card {
+    width: min(520px, 100%);
+    padding: 26px;
+    border-radius: 22px;
+    border: 1px solid rgba(160, 210, 185, .28);
+    background: linear-gradient(160deg, rgba(20, 38, 31, .97), rgba(9, 18, 15, .98));
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .55);
+    color: #eef5e9;
+    text-align: center;
+  }
+  .lan-card h2 { margin: 6px 0 4px; font-size: 27px; color: #eef5e9; }
+  .lan-sub { margin: 0 0 16px; color: #a9c4b5; font-size: 13px; line-height: 1.5; }
+  .lan-status { min-height: 18px; color: #9fd4b6; font-size: 13px; }
+  .lan-control { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 14px 0; font-size: 13px; color: #a9c4b5; }
+  .chip {
+    padding: 8px 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(160, 210, 185, .35);
+    background: rgba(22, 42, 34, .75);
+    color: #dcebe0;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .chip.active { background: #2f6f4d; border-color: #7ee0a1; color: #eafff0; }
+  .lan-primary {
+    width: 100%;
+    margin-top: 12px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    border: 1px solid #6fe0a0;
+    background: #2b6a48;
+    color: #ffffff;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .lan-primary:disabled { opacity: .45; cursor: not-allowed; }
+  .lan-secondary {
+    width: 100%;
+    margin-top: 12px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    border: 1px solid rgba(160, 210, 185, .3);
+    background: rgba(22, 42, 34, .6);
+    color: #b9cfc2;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .lan-link { margin-top: 14px; border: none; background: none; color: #8fb6a2; text-decoration: underline; font-size: 13px; cursor: pointer; }
+  #lan-players { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
+  .lan-player { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, .05); text-align: left; }
+  .lan-dot { width: 12px; height: 12px; border-radius: 50%; flex: 0 0 auto; }
+  .lan-player .lan-name { flex: 1; font-weight: 600; }
+  .lan-player .lan-host { font-size: 10px; background: #6fe0a0; color: #082014; border-radius: 99px; padding: 2px 7px; font-weight: 800; }
+  .lan-player .lan-me { font-size: 10px; color: #8fd4ff; }
+  .lan-error { min-height: 16px; margin-top: 8px; color: #ff9a88; font-size: 12px; line-height: 1.5; }
+  #lan-join-area.hidden, #lan-room.hidden, #lan-wait.hidden, #lan-again.hidden, #lan-start.hidden { display: none; }
+  #lan-name {
+    width: 100%;
+    margin: 8px 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(160, 210, 185, .3);
+    background: rgba(0, 0, 0, .25);
+    color: #eef5e9;
+    font-size: 15px;
+    outline: none;
+  }
+  #lan-name:focus { border-color: #7ee0a1; }
+  body.lan #btn-flight,
+  body.lan #btn-auto,
+  body.lan #btn-weather,
+  body.lan #btn-pause,
+  body.lan #btn-descend,
+  body.lan #btn-restart { display: none !important; }
+  body.lan #touch-actions .touch-row:nth-child(2) { display: none; }
+  @media (max-width: 640px) {
+    .mode-btn.wide { grid-template-columns: 40px 1fr; padding: 12px 14px; }
+    .lan-card { padding: 20px; }
+    .lan-card h2 { font-size: 23px; }
+  }
 </style>
 </head>
 <body>
@@ -288,8 +398,46 @@
         <span class="mode-help">左侧摇杆驾驶<br>右侧按钮开火 / 炮塔</span>
         <span class="mode-badge">推荐</span>
       </button>
+      <button type="button" id="mode-lan" class="mode-btn wide" hidden>
+        <span class="mode-icon">🌐</span>
+        <span class="mode-name">局域网混战 · 2～4 人</span>
+        <span class="mode-help">同一 Wi-Fi 手动混战 · 禁止飞行 / 自动 / 改天气 · 先到 10 杀</span>
+      </button>
     </div>
     <p class="mode-note">选错了？刷新页面可以重新选择。</p>
+  </div>
+</div>
+<div id="lan-lobby" class="hidden">
+  <div class="lan-card">
+    <div class="mode-kicker">LAN · FREE FOR ALL</div>
+    <h2>局域网混战</h2>
+    <p class="lan-sub">同一 Wi-Fi · 2～4 人 · 禁止飞行 / 自动 / 改天气<br>先到 10 杀获胜</p>
+    <div id="lan-status" class="lan-status">正在连接服务器…</div>
+    <div id="lan-join-area">
+      <input id="lan-name" maxlength="12" placeholder="昵称（可留空）" autocomplete="off">
+      <div class="lan-control">
+        <span>操作：</span>
+        <button type="button" id="lan-kb" class="chip">⌨ 键盘</button>
+        <button type="button" id="lan-touch" class="chip">📱 触屏</button>
+      </div>
+      <button type="button" id="lan-join" class="lan-primary">加入房间</button>
+    </div>
+    <div id="lan-room" class="hidden">
+      <div id="lan-players"></div>
+      <button type="button" id="lan-start" class="lan-primary hidden" disabled>开始战斗</button>
+      <button type="button" id="lan-wait" class="lan-secondary hidden">等待房主开始…</button>
+    </div>
+    <div id="lan-error" class="lan-error"></div>
+    <button type="button" id="lan-back" class="lan-link">返回选择</button>
+  </div>
+</div>
+<div id="lan-result" class="hidden">
+  <div class="lan-card">
+    <h2 id="lan-winner">玩家1 获胜</h2>
+    <p class="lan-sub">先到 10 杀 · 本局结束</p>
+    <button type="button" id="lan-again" class="lan-primary hidden">再来一局</button>
+    <p id="lan-wait-result" class="lan-sub hidden">等待房主开始下一局…</p>
+    <button type="button" id="lan-exit" class="lan-link">退出房间</button>
   </div>
 </div>
 <script>
@@ -329,6 +477,26 @@
   const WEATHER_FADE = 3.0;
   const SUN_AZIMUTH = 0.35;
   const SUN_ELEVATION = 0.12;
+
+  const LAN_RELOAD = 0.22;
+  const LAN_HEALTH = 5;
+  const LAN_KILLS_TO_WIN = 10;
+  const LAN_RESPAWN = 2.5;
+  const LAN_SPAWNS = [
+    [0.0, -17.0],
+    [0.0, 17.0],
+    [-17.0, 0.0],
+    [17.0, 0.0],
+  ];
+
+  const VIEW_DISTANCE = 14.6;
+  const VIEW_TARGET_AHEAD = 3.6;
+  const VIEW_TARGET_HEIGHT = 3.0;
+  const VIEW_DEFAULT_PITCH = Math.atan2(6.8 - 3.0, 10.5 + 3.6);
+  const VIEW_MIN_PITCH = -0.12;
+  const VIEW_MAX_PITCH = 0.95;
+  const VIEW_YAW_SENSITIVITY = 0.0045;
+  const VIEW_PITCH_SENSITIVITY = 0.0032;
 
   const FONT_SANS = '"Helvetica Neue", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
   const FONT_MONO = '"Courier New", Courier, monospace';
@@ -495,9 +663,34 @@
       this.touch = { drive: 0.0, turn: 0.0 };
       this.touch_mode = false;
       this.menu_open = true;
+      this.lan = {
+        active: false,
+        role: null,
+        id: null,
+        name: "",
+        color: "#3fb34f",
+        control: "keyboard",
+        players: [],
+        byId: {},
+        remoteInputs: {},
+        winner: null,
+        session: null,
+      };
       this.lastTime = performance.now();
       this.camera = null;
       this.horizonY = HEIGHT * 0.2;
+      this.view = {
+        yaw: 0.0,
+        pitch: VIEW_DEFAULT_PITCH,
+        initialized: false,
+        lookPointer: null,
+        lookType: null,
+        lastX: 0.0,
+        lastY: 0.0,
+        moved: 0.0,
+        startTime: 0.0,
+        lastTap: 0.0,
+      };
       this.time = 0;
       this.glowSprites = {
         player: this.makeGlowSprite(180, 255, 190),
@@ -530,17 +723,44 @@
     bindInput() {
       window.addEventListener("keydown", (event) => this.onKeyDown(event), { passive: false });
       window.addEventListener("keyup", (event) => this.onKeyUp(event));
-      window.addEventListener("blur", () => this.keys.clear());
+      window.addEventListener("blur", () => {
+        this.keys.clear();
+        this.view.lookPointer = null;
+        this.view.lookType = null;
+      });
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) this.lastTime = performance.now();
       });
       this.canvas.addEventListener("pointerdown", () => this.canvas.focus());
+      this.canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+      this.canvas.addEventListener("pointerdown", (event) => this.onViewPointerDown(event), { passive: false });
+      window.addEventListener("pointermove", (event) => this.onViewPointerMove(event), { passive: false });
+      window.addEventListener("pointerup", (event) => this.onViewPointerUp(event));
+      window.addEventListener("pointercancel", (event) => this.onViewPointerUp(event));
     }
 
     onKeyDown(event) {
       if (this.menu_open) return;
+      if (this.lan.active) {
+        const lanKey = mapKey(event);
+        if (!lanKey) return;
+        if (lanKey === "c") {
+          this.recenterView();
+          return;
+        }
+        const allowed = new Set(["w", "a", "s", "d", "q", "e", "left", "right", "space"]);
+        if (!allowed.has(lanKey)) return;
+        if (GAME_KEYS.has(lanKey)) event.preventDefault();
+        this.keys.add(lanKey);
+        return;
+      }
       const key = mapKey(event);
       if (!key) return;
+      if (key === "c") {
+        if (!this.keys.has(key)) this.recenterView();
+        this.keys.add(key);
+        return;
+      }
       if (GAME_KEYS.has(key)) event.preventDefault();
       const firstPress = !this.keys.has(key);
       this.keys.add(key);
@@ -573,6 +793,66 @@
 
     onKeyUp(event) {
       this.keys.delete(mapKey(event));
+    }
+
+    recenterView() {
+      if (!this.player) return;
+      this.view.yaw = this.player.yaw;
+      this.view.pitch = VIEW_DEFAULT_PITCH;
+      this.view.initialized = true;
+    }
+
+    onViewPointerDown(event) {
+      if (this.menu_open || this.paused || this.game_over) return;
+      if (this.view.lookPointer !== null) return;
+      const rightMouse = event.pointerType === "mouse" && event.button === 2;
+      const touch = event.pointerType === "touch" || event.pointerType === "pen";
+      if (!rightMouse && !touch) return;
+      event.preventDefault();
+      this.view.lookPointer = event.pointerId;
+      this.view.lookType = event.pointerType;
+      this.view.lastX = event.clientX;
+      this.view.lastY = event.clientY;
+      this.view.moved = 0.0;
+      this.view.startTime = performance.now();
+      try { this.canvas.setPointerCapture(event.pointerId); } catch (error) { /* ignore */ }
+    }
+
+    onViewPointerMove(event) {
+      if (event.pointerId !== this.view.lookPointer) return;
+      if (this.menu_open || this.paused || this.game_over) {
+        this.onViewPointerUp(event);
+        return;
+      }
+      const dx = event.clientX - this.view.lastX;
+      const dy = event.clientY - this.view.lastY;
+      this.view.lastX = event.clientX;
+      this.view.lastY = event.clientY;
+      if (Math.abs(dx) + Math.abs(dy) < 0.1) return;
+      event.preventDefault();
+      this.view.moved += Math.abs(dx) + Math.abs(dy);
+      this.view.yaw += dx * VIEW_YAW_SENSITIVITY;
+      this.view.pitch = clamp(this.view.pitch + dy * VIEW_PITCH_SENSITIVITY,
+                              VIEW_MIN_PITCH, VIEW_MAX_PITCH);
+    }
+
+    onViewPointerUp(event) {
+      if (event.pointerId !== this.view.lookPointer) return;
+      const isTouch = this.view.lookType !== "mouse";
+      const duration = performance.now() - this.view.startTime;
+      const moved = this.view.moved;
+      this.view.lookPointer = null;
+      this.view.lookType = null;
+      try { this.canvas.releasePointerCapture(event.pointerId); } catch (error) { /* ignore */ }
+      if (isTouch && moved < 10.0 && duration < 300.0) {
+        const now = performance.now();
+        if (this.view.lastTap && now - this.view.lastTap < 350.0) {
+          this.recenterView();
+          this.view.lastTap = 0.0;
+        } else {
+          this.view.lastTap = now;
+        }
+      }
     }
 
     toggleFlight() {
@@ -622,6 +902,13 @@
       this.message = "";
       this.message_timer = 0.0;
       this.keys.clear();
+      if (this.view) {
+        this.view.yaw = this.player.yaw;
+        this.view.pitch = VIEW_DEFAULT_PITCH;
+        this.view.initialized = true;
+        this.view.lookPointer = null;
+        this.view.lookType = null;
+      }
 
       this.weather = "sunny";
       this.weather_blend = 0.0;
@@ -1119,7 +1406,9 @@
           vz: dirZ * BULLET_SPEED,
           owner,
           life: 2.8,
-          color: randomBulletColor(owner),
+          color: this.lan.active && tank.color
+            ? lighten(tank.color, 0.22)
+            : randomBulletColor(owner),
         });
       }
       this.makeParticles(tank.x + fx * 1.8, spawnY + 0.05,
@@ -1357,8 +1646,396 @@
       this.particles = this.particles.filter((particle) => particle.life > 0);
     }
 
+    // ----------------------------------------------------------------
+    // LAN free-for-all (2-4 players, host authoritative)
+    // ----------------------------------------------------------------
+    lanLocalInput() {
+      const drive = clamp(((this.keys.has("w") ? 1 : 0) - (this.keys.has("s") ? 1 : 0)) +
+                          (this.touch ? this.touch.drive : 0), -1.0, 1.0);
+      const turn = clamp(((this.keys.has("d") ? 1 : 0) - (this.keys.has("a") ? 1 : 0)) +
+                         (this.touch ? this.touch.turn : 0), -1.0, 1.0);
+      const turret = ((this.keys.has("right") || this.keys.has("e")) ? 1 : 0) -
+                     ((this.keys.has("left") || this.keys.has("q")) ? 1 : 0);
+      return { drive, turn, turret, fire: this.keys.has("space") };
+    }
+
+    lanSpawnPosition(index) {
+      const preferred = LAN_SPAWNS[index % LAN_SPAWNS.length];
+      if (this.positionClear(preferred[0], preferred[1], 0.9)) return preferred;
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 6 + Math.random() * 14;
+        const x = Math.cos(angle) * radius;
+        const z = Math.sin(angle) * radius;
+        if (this.positionClear(x, z, 0.9)) return [x, z];
+      }
+      return [0, -17];
+    }
+
+    buildLanPlayers(playersInfo) {
+      this.lan.players = playersInfo.map((info, index) => {
+        const [x, z] = this.lanSpawnPosition(index);
+        const yaw = Math.atan2(-x, -z);
+        return {
+          id: info.id,
+          name: info.name,
+          color: info.color,
+          x, z, yaw,
+          turret_yaw: yaw,
+          radius: 0.9,
+          health: LAN_HEALTH,
+          max_health: LAN_HEALTH,
+          reload: 0.0,
+          altitude: 0.0,
+          alive: true,
+          respawn: 0.0,
+          kills: 0,
+          targetX: x,
+          targetZ: z,
+          targetYaw: yaw,
+          targetTurret: yaw,
+        };
+      });
+      this.lan.byId = {};
+      for (const player of this.lan.players) this.lan.byId[player.id] = player;
+    }
+
+    beginLanMatch(role, you, playersInfo) {
+      this.resetGame();
+      this.lan.active = true;
+      this.lan.role = role;
+      this.lan.id = you.id;
+      this.lan.name = you.name;
+      this.lan.color = you.color;
+      this.lan.winner = null;
+      this.lan.remoteInputs = {};
+      this.lan.players = [];
+      this.lan.byId = {};
+      this.enemies = [];
+      this.bullets = [];
+      this.particles = [];
+      this.auto_mode = false;
+      this.auto_target = null;
+      this.menu_open = false;
+      this.game_over = false;
+      this.keys.clear();
+      this.touch.drive = 0.0;
+      this.touch.turn = 0.0;
+      this.buildLanPlayers(playersInfo);
+      this.player = this.lan.byId[this.lan.id] || this.lan.players[0];
+      this.recenterView();
+      document.body.classList.add("lan");
+      document.body.classList.toggle("touch", this.lan.control === "touch");
+      this.touch_mode = this.lan.control === "touch";
+      document.getElementById("lan-lobby")?.classList.add("hidden");
+      document.getElementById("lan-result")?.classList.add("hidden");
+      document.getElementById("mode-select")?.classList.add("hidden");
+      this.weather = "sunny";
+      this.weather_blend = 0.0;
+      this.weather_timer = WEATHER_DURATION;
+      this.time = 0.0;
+    }
+
+    updateLanHost(dt) {
+      if (this.lan.winner) return;
+      this.updateWeather(dt);
+      for (const player of this.lan.players) {
+        const input = player.id === this.lan.id
+          ? this.lanLocalInput()
+          : (this.lan.remoteInputs[player.id] ||
+             { drive: 0.0, turn: 0.0, turret: 0.0, fire: false });
+        player.reload = Math.max(0.0, player.reload - dt);
+        if (!player.alive) {
+          player.respawn = Math.max(0.0, player.respawn - dt);
+          if (player.respawn <= 0.0) this.lanRespawn(player);
+          continue;
+        }
+        player.yaw += input.turn * PLAYER_TURN_SPEED * dt;
+        const drive = clamp(input.drive, -1.0, 1.0);
+        if (drive) {
+          const speed = drive > 0 ? PLAYER_SPEED : PLAYER_SPEED * 0.62;
+          this.moveTank(player, drive * speed * dt);
+        }
+        player.turret_yaw += input.turret * TURRET_TURN_SPEED * dt;
+        if (input.fire && player.reload <= 0.0) {
+          this.fire(player, player.id);
+          player.reload = LAN_RELOAD;
+        }
+      }
+      this.separateLanPlayers();
+      this.updateLanBullets(dt);
+      this.updateParticles(dt);
+    }
+
+    separateLanPlayers() {
+      const players = this.lan.players.filter((player) => player.alive);
+      for (let i = 0; i < players.length; i++) {
+        for (let j = i + 1; j < players.length; j++) {
+          const a = players[i];
+          const b = players[j];
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const distance = Math.hypot(dx, dz);
+          const minimum = 1.7;
+          if (distance <= 0.0001 || distance >= minimum) continue;
+          const push = (minimum - distance) / 2;
+          const nx = dx / distance * push;
+          const nz = dz / distance * push;
+          if (this.positionClear(a.x - nx, a.z - nz, a.radius)) {
+            a.x -= nx;
+            a.z -= nz;
+          }
+          if (this.positionClear(b.x + nx, b.z + nz, b.radius)) {
+            b.x += nx;
+            b.z += nz;
+          }
+        }
+      }
+    }
+
+    lanRespawn(player) {
+      let best = null;
+      for (const point of LAN_SPAWNS) {
+        if (!this.positionClear(point[0], point[1], 0.9)) continue;
+        let nearest = Infinity;
+        for (const other of this.lan.players) {
+          if (other === player || !other.alive) continue;
+          nearest = Math.min(nearest, Math.hypot(point[0] - other.x, point[1] - other.z));
+        }
+        if (nearest > 4.0) {
+          best = point;
+          break;
+        }
+      }
+      if (!best) best = this.lanSpawnPosition(Math.floor(Math.random() * LAN_SPAWNS.length));
+      player.x = best[0];
+      player.z = best[1];
+      player.yaw = Math.atan2(-best[0], -best[1]);
+      player.turret_yaw = player.yaw;
+      player.health = LAN_HEALTH;
+      player.alive = true;
+      player.respawn = 0.0;
+      player.reload = 0.0;
+      if (player.id === this.lan.id) this.recenterView();
+    }
+
+    damageLanPlayer(target, ownerId, bullet) {
+      target.health -= 1;
+      this.makeParticles(bullet.x, 0.9, bullet.z, "#ff6b35", 16);
+      if (target.health > 0) return;
+      target.health = 0;
+      target.alive = false;
+      target.respawn = LAN_RESPAWN;
+      this.makeParticles(target.x, 0.8, target.z, "#ff3e20", 30);
+      const shooter = this.lan.byId[ownerId];
+      if (shooter && shooter.id !== target.id && !this.lan.winner) {
+        shooter.kills += 1;
+        if (shooter.kills >= LAN_KILLS_TO_WIN) {
+          this.lan.winner = shooter.id;
+          this.lan.session?.showResult?.(shooter.id);
+        }
+      }
+    }
+
+    updateLanBullets(dt) {
+      for (const bullet of this.bullets) {
+        const travel = BULLET_SPEED * dt;
+        const steps = Math.max(1, Math.floor(travel / 0.28) + 1);
+        let hit = false;
+        for (let step = 0; step < steps; step++) {
+          bullet.x += bullet.vx * dt / steps;
+          bullet.y += (bullet.vy || 0.0) * dt / steps;
+          bullet.z += bullet.vz * dt / steps;
+          if (bullet.y <= 0.04) {
+            this.makeParticles(bullet.x, 0.04, bullet.z, "#8a6b3f", 9);
+            hit = true;
+            break;
+          }
+          const wall = this.wallAt(bullet.x, bullet.z);
+          if (wall && bullet.y < wall.h) {
+            wall.hp -= 1;
+            this.makeParticles(bullet.x, 0.8, bullet.z, "#d6a166", 12);
+            hit = true;
+            break;
+          }
+          for (const player of this.lan.players) {
+            if (!player.alive || player.id === bullet.owner) continue;
+            if (Math.hypot(bullet.x - player.x, bullet.z - player.z) < player.radius) {
+              this.damageLanPlayer(player, bullet.owner, bullet);
+              hit = true;
+              break;
+            }
+          }
+          if (hit) break;
+        }
+        bullet.life -= dt;
+        if (hit) bullet.life = 0.0;
+      }
+      this.walls = this.walls.filter((wall) => wall.hp > 0);
+      this.bullets = this.bullets.filter((bullet) =>
+        bullet.life > 0 && Math.abs(bullet.x) < 30 && Math.abs(bullet.z) < 30);
+    }
+
+    buildLanState() {
+      return {
+        players: this.lan.players.map((player) => ({
+          id: player.id,
+          name: player.name,
+          color: player.color,
+          x: +player.x.toFixed(2),
+          z: +player.z.toFixed(2),
+          yaw: +player.yaw.toFixed(3),
+          turret_yaw: +player.turret_yaw.toFixed(3),
+          health: player.health,
+          max_health: LAN_HEALTH,
+          kills: player.kills,
+          alive: player.alive,
+          respawn: +player.respawn.toFixed(1),
+        })),
+        bullets: this.bullets.map((bullet) => ({
+          x: +bullet.x.toFixed(2),
+          y: +bullet.y.toFixed(2),
+          z: +bullet.z.toFixed(2),
+          vx: +bullet.vx.toFixed(1),
+          vy: +(bullet.vy || 0.0).toFixed(1),
+          vz: +bullet.vz.toFixed(1),
+          owner: bullet.owner,
+        })),
+        walls: this.walls.map((wall) => ({
+          x: wall.x, z: wall.z, w: wall.w, d: wall.d,
+          h: wall.h, hp: wall.hp, color: wall.color,
+        })),
+        weather: {
+          kind: this.weather,
+          blend: +this.weather_blend.toFixed(2),
+          timer: +this.weather_timer.toFixed(1),
+        },
+        winner: this.lan.winner,
+        time: +this.time.toFixed(2),
+      };
+    }
+
+    applyLanState(state) {
+      if (!state || !Array.isArray(state.players)) return;
+      const previous = this.lan.byId;
+      const next = [];
+      let localRespawned = false;
+      for (const info of state.players) {
+        let player = previous[info.id];
+        if (!player) {
+          player = {
+            id: info.id,
+            radius: 0.9,
+            altitude: 0.0,
+            x: info.x,
+            z: info.z,
+            yaw: info.yaw,
+            turret_yaw: info.turret_yaw,
+            targetX: info.x,
+            targetZ: info.z,
+            targetYaw: info.yaw,
+            targetTurret: info.turret_yaw,
+          };
+        }
+        player.name = info.name;
+        player.color = info.color;
+        const justRespawned = !player.alive && info.alive;
+        if (justRespawned) {
+          player.x = info.x;
+          player.z = info.z;
+          player.yaw = info.yaw;
+          player.turret_yaw = info.turret_yaw;
+        } else if (Math.hypot(player.x - info.x, player.z - info.z) > 6.0) {
+          player.x = info.x;
+          player.z = info.z;
+        }
+        player.targetX = info.x;
+        player.targetZ = info.z;
+        player.targetYaw = info.yaw;
+        player.targetTurret = info.turret_yaw;
+        player.health = info.health;
+        player.max_health = info.max_health || LAN_HEALTH;
+        player.kills = info.kills;
+        player.alive = info.alive;
+        player.respawn = info.respawn;
+        if (justRespawned && info.id === this.lan.id) localRespawned = true;
+        next.push(player);
+      }
+      this.lan.players = next;
+      this.lan.byId = {};
+      for (const player of next) this.lan.byId[player.id] = player;
+      if (this.lan.byId[this.lan.id]) this.player = this.lan.byId[this.lan.id];
+      if (localRespawned) this.recenterView();
+      this.bullets = Array.isArray(state.bullets)
+        ? state.bullets.map((bullet) => ({ ...bullet, life: 2.8 }))
+        : [];
+      if (Array.isArray(state.walls)) {
+        this.walls = state.walls.map((wall) => ({ ...wall }));
+      }
+      if (state.weather) {
+        this.weather = state.weather.kind;
+        this.weather_blend = state.weather.blend;
+        this.weather_timer = state.weather.timer;
+      }
+      this.time = state.time || this.time;
+      this.lan.winner = state.winner || null;
+      if (this.lan.winner) this.lan.session?.showResult?.(this.lan.winner);
+    }
+
+    updateLanClientWeather(dt) {
+      this.lightning_flash = Math.max(0.0, this.lightning_flash - dt * 3.4);
+      if (this.weather === "rain") {
+        this.lightning_timer -= dt;
+        if (this.lightning_timer <= 0.0) {
+          this.triggerLightning();
+          this.lightning_timer = 6.0 + Math.random() * 10.0;
+        }
+      }
+      for (const drop of this.rain_drops) {
+        drop.y += drop.speed * dt;
+        drop.x -= drop.speed * 0.24 * dt;
+        if (drop.y > HEIGHT + 30 || drop.x < -50) {
+          drop.x = Math.random() * (WIDTH + 200) - 100;
+          drop.y = -30 - Math.random() * 90;
+        }
+      }
+    }
+
+    updateLanClient(dt) {
+      this.time += dt;
+      this.updateLanClientWeather(dt);
+      const k = Math.min(1.0, dt * 12.0);
+      for (const player of this.lan.players) {
+        player.x += (player.targetX - player.x) * k;
+        player.z += (player.targetZ - player.z) * k;
+        player.yaw += angleDelta(player.targetYaw, player.yaw) * k;
+        player.turret_yaw += angleDelta(player.targetTurret, player.turret_yaw) * k;
+        player.reload = Math.max(0.0, player.reload - dt);
+      }
+      for (const bullet of this.bullets) {
+        bullet.x += bullet.vx * dt;
+        bullet.y += (bullet.vy || 0.0) * dt;
+        bullet.z += bullet.vz * dt;
+        bullet.life -= dt;
+      }
+      this.bullets = this.bullets.filter((bullet) =>
+        bullet.life > 0 && Math.abs(bullet.x) < 30 && Math.abs(bullet.z) < 30);
+      this.updateParticles(dt);
+    }
+
+    activeTanks() {
+      return this.lan.active
+        ? this.lan.players.filter((player) => player.alive)
+        : [this.player, ...this.enemies];
+    }
+
     updateGame(dt) {
       if (this.paused || this.game_over || this.menu_open) return;
+      if (this.lan.active) {
+        if (this.lan.role === "host") this.updateLanHost(dt);
+        else this.updateLanClient(dt);
+        return;
+      }
       this.updateWeather(dt);
       this.updatePlayer(dt);
       this.updateEnemies(dt);
@@ -1392,17 +2069,22 @@
     // Camera / projection
     // ----------------------------------------------------------------
     setCamera() {
-      const [fx, fz] = forward(this.player.yaw);
-      const alt = this.player.altitude;
-      const cameraPos = [
-        this.player.x - fx * 10.5,
-        6.8 + alt,
-        this.player.z - fz * 10.5,
-      ];
+      if (!this.view.initialized) this.recenterView();
+      const yaw = this.view.initialized ? this.view.yaw : this.player.yaw;
+      const pitch = this.view.initialized ? this.view.pitch : VIEW_DEFAULT_PITCH;
+      const [fx, fz] = forward(yaw);
+      const alt = this.player.altitude || 0.0;
       const target = [
-        this.player.x + fx * 3.6,
-        3.0 + alt,
-        this.player.z + fz * 3.6,
+        this.player.x + fx * VIEW_TARGET_AHEAD,
+        VIEW_TARGET_HEIGHT + alt,
+        this.player.z + fz * VIEW_TARGET_AHEAD,
+      ];
+      const camHorizontal = Math.cos(pitch) * VIEW_DISTANCE;
+      const camVertical = Math.sin(pitch) * VIEW_DISTANCE;
+      const cameraPos = [
+        target[0] - fx * camHorizontal,
+        target[1] + camVertical,
+        target[2] - fz * camHorizontal,
       ];
       const viewForward = normalize3(sub3(target, cameraPos));
       const right = normalize3(cross3([0, 1, 0], viewForward));
@@ -1850,7 +2532,7 @@
       const sx = -Math.sin(az) * 2.0;
       const sz = -Math.cos(az) * 2.0;
 
-      for (const tank of [this.player, ...this.enemies]) {
+      for (const tank of this.activeTanks()) {
         if (tank.altitude > 0.05) {
           const p = this.project([tank.x, 0.02, tank.z]);
           if (p) {
@@ -1921,7 +2603,7 @@
       if (strength <= 0.03) return;
       const ctx = this.ctx;
 
-      for (const tank of [this.player, ...this.enemies]) {
+      for (const tank of this.activeTanks()) {
         const isPlayer = tank === this.player;
         const sprite = isPlayer ? this.glowSprites.player : this.glowSprites.enemy;
         const ground = this.project([tank.x, 0.03, tank.z]);
@@ -1971,7 +2653,7 @@
       const strength = clamp(this.weather_blend + this.lightning_flash * 0.9, 0.0, 1.4);
       if (strength <= 0.03) return;
       const ctx = this.ctx;
-      for (const tank of [this.player, ...this.enemies]) {
+      for (const tank of this.activeTanks()) {
         const p = this.project([tank.x, 1.05 + (tank.altitude || 0), tank.z]);
         if (!p) continue;
         const radius = clamp(170.0 / p[2], 18.0, 55.0);
@@ -2075,8 +2757,14 @@
         this.addBox(faces, [wall.x, wall.h / 2, wall.z],
                     [wall.w, wall.h, wall.d], 0.0, wall.color);
       }
-      this.addTank(faces, this.player, "#3fb34f");
-      for (const enemy of this.enemies) this.addTank(faces, enemy, "#d64a3f");
+      if (this.lan.active) {
+        for (const player of this.lan.players) {
+          if (player.alive) this.addTank(faces, player, player.color);
+        }
+      } else {
+        this.addTank(faces, this.player, "#3fb34f");
+        for (const enemy of this.enemies) this.addTank(faces, enemy, "#d64a3f");
+      }
       faces.sort((a, b) => b.depth - a.depth);
       for (const face of faces) this.poly(face.coords, face.color);
 
@@ -2085,7 +2773,11 @@
       for (const bullet of this.bullets) {
         const head = this.project([bullet.x, bullet.y, bullet.z]);
         if (!head) continue;
-        const base = bullet.color || "#ffdd88";
+        let base = bullet.color || "#ffdd88";
+        if (this.lan.active && bullet.owner) {
+          const owner = this.lan.byId[bullet.owner];
+          if (owner) base = owner.color;
+        }
         const headRadius = clamp(70.0 / head[2], 2.0, 7.0);
         const vy = bullet.vy || 0.0;
         const speed = Math.sqrt(bullet.vx ** 2 + vy ** 2 + bullet.vz ** 2) || 1.0;
@@ -2136,6 +2828,7 @@
     }
 
     drawTargetReticle() {
+      if (this.lan.active) return;
       const target = this.auto_target;
       if (!this.auto_mode || target === null) return;
       if (this.enemies.indexOf(target) === -1) return;
@@ -2164,6 +2857,10 @@
     }
 
     drawHealthBars() {
+      if (this.lan.active) {
+        this.drawLanHealthBars();
+        return;
+      }
       for (const tank of this.enemies) {
         const point = this.project([tank.x, 2.0, tank.z]);
         if (!point) continue;
@@ -2178,6 +2875,32 @@
         this.ctx.strokeRect(x - barWidth / 2, y, barWidth, 5);
         this.ctx.fillStyle = "#ff5a45";
         this.ctx.fillRect(x - barWidth / 2, y, barWidth * ratio, 5);
+      }
+    }
+
+    drawLanHealthBars() {
+      for (const player of this.lan.players) {
+        if (!player.alive) continue;
+        const point = this.project([player.x, 2.0, player.z]);
+        if (!point) continue;
+        const barWidth = clamp(420.0 / point[2], 18.0, 48.0);
+        const x = point[0];
+        const y = point[1];
+        const ratio = clamp(player.health / player.max_health, 0.0, 1.0);
+        this.ctx.fillStyle = "#101a14";
+        this.ctx.fillRect(x - barWidth / 2, y, barWidth, 5);
+        this.ctx.fillStyle = player.color;
+        this.ctx.fillRect(x - barWidth / 2, y, barWidth * ratio, 5);
+        this.ctx.strokeStyle = "#0a0f0c";
+        this.ctx.lineWidth = 1;
+        this.ctx.strokeRect(x - barWidth / 2, y, barWidth, 5);
+        const name = player.id === this.lan.id ? `${player.name}（你）` : player.name;
+        this.label(name, x, y - 12, {
+          size: 11,
+          color: player.color,
+          align: "center",
+          baseline: "middle",
+        });
       }
     }
 
@@ -2243,31 +2966,54 @@
         ctx.fill();
       }
 
-      for (const enemy of this.enemies) {
-        let [ex, ey] = mapPoint(enemy.x, enemy.z);
-        let dx = ex - cx;
-        let dy = ey - cy;
-        const dist = Math.hypot(dx, dy);
-        let alpha = 1.0;
-        if (dist > R - 8) {
-          const k = (R - 8) / dist;
-          ex = cx + dx * k;
-          ey = cy + dy * k;
-          alpha = 0.55;
-        }
-        ctx.globalAlpha = alpha;
-        if (this.auto_mode && enemy === this.auto_target) {
+      if (this.lan.active) {
+        for (const player of this.lan.players) {
+          if (player.id === this.lan.id) continue;
+          let [ex, ey] = mapPoint(player.x, player.z);
+          let dx = ex - cx;
+          let dy = ey - cy;
+          const dist = Math.hypot(dx, dy);
+          let alpha = player.alive ? 1.0 : 0.3;
+          if (dist > R - 8) {
+            const k = (R - 8) / dist;
+            ex = cx + dx * k;
+            ey = cy + dy * k;
+            alpha *= 0.6;
+          }
+          ctx.globalAlpha = alpha;
           ctx.beginPath();
-          ctx.arc(ex, ey, 6, 0, Math.PI * 2);
-          ctx.strokeStyle = "#ffe36b";
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
+          ctx.arc(ex, ey, 3.5, 0, Math.PI * 2);
+          ctx.fillStyle = player.color;
+          ctx.fill();
+          ctx.globalAlpha = 1.0;
         }
-        ctx.beginPath();
-        ctx.arc(ex, ey, 3, 0, Math.PI * 2);
-        ctx.fillStyle = "#ff5345";
-        ctx.fill();
-        ctx.globalAlpha = 1.0;
+      } else {
+        for (const enemy of this.enemies) {
+          let [ex, ey] = mapPoint(enemy.x, enemy.z);
+          let dx = ex - cx;
+          let dy = ey - cy;
+          const dist = Math.hypot(dx, dy);
+          let alpha = 1.0;
+          if (dist > R - 8) {
+            const k = (R - 8) / dist;
+            ex = cx + dx * k;
+            ey = cy + dy * k;
+            alpha = 0.55;
+          }
+          ctx.globalAlpha = alpha;
+          if (this.auto_mode && enemy === this.auto_target) {
+            ctx.beginPath();
+            ctx.arc(ex, ey, 6, 0, Math.PI * 2);
+            ctx.strokeStyle = "#ffe36b";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+          ctx.beginPath();
+          ctx.arc(ex, ey, 3, 0, Math.PI * 2);
+          ctx.fillStyle = "#ff5345";
+          ctx.fill();
+          ctx.globalAlpha = 1.0;
+        }
       }
 
       ctx.beginPath();
@@ -2343,7 +3089,92 @@
       ctx.fillRect(x + 14, y + h - 7, (w - 28) * progress, 3);
     }
 
+    drawLanHud() {
+      const ctx = this.ctx;
+      ctx.fillStyle = "#10201a";
+      ctx.fillRect(16, 16, 304, 154);
+      ctx.strokeStyle = "#6e8c76";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(16, 16, 304, 154);
+
+      this.label("TANK WORLD · LAN", 30, 28, { size: 17, color: "#e8f0df" });
+      this.label("局域网混战 · 先到 10 杀", 30, 52,
+                 { size: 10, color: "#9fd4b6" });
+
+      const rows = this.lan.players.slice(0, 4);
+      rows.forEach((player, index) => {
+        const y = 74 + index * 20;
+        if (player.id === this.lan.id) {
+          ctx.fillStyle = "rgba(110, 200, 140, 0.14)";
+          ctx.fillRect(24, y - 2, 288, 18);
+        }
+        ctx.fillStyle = player.color;
+        ctx.fillRect(30, y + 2, 9, 9);
+        this.label(player.name, 46, y, {
+          size: 11,
+          color: player.alive ? "#e8f0df" : "#7f8c84",
+        });
+        this.label(`${player.kills} 杀`, 180, y, {
+          size: 10,
+          family: "mono",
+          color: "#cad7c6",
+        });
+        for (let i = 0; i < LAN_HEALTH; i++) {
+          ctx.fillStyle = i < player.health ? player.color : "#314238";
+          ctx.fillRect(232 + i * 11, y + 2, 8, 7);
+        }
+      });
+
+      this.drawWeatherHud();
+      this.drawMinimap();
+
+      if (!this.touch_mode) {
+        this.label("W/S 移动   A/D 转向   ←/→ 或 Q/E 炮塔   SPACE 开火",
+                   WIDTH / 2, HEIGHT - 24,
+                   { size: 13, color: "#f4f2d5", align: "center", baseline: "middle" });
+        this.label("右键拖动 转视角 · C 回正",
+                   WIDTH / 2, HEIGHT - 46,
+                   { size: 11, color: "#b9cfc2", align: "center", baseline: "middle" });
+      } else {
+        this.label("手指拖动画面 转视角 · 双击回正",
+                   WIDTH / 2, HEIGHT - 24,
+                   { size: 12, color: "#f4f2d5", align: "center", baseline: "middle" });
+      }
+
+      ctx.strokeStyle = "#f5f1d5";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(WIDTH / 2 - 9, HEIGHT * 0.46);
+      ctx.lineTo(WIDTH / 2 + 9, HEIGHT * 0.46);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(WIDTH / 2, HEIGHT * 0.46 - 9);
+      ctx.lineTo(WIDTH / 2, HEIGHT * 0.46 + 9);
+      ctx.stroke();
+
+      const local = this.lan.byId[this.lan.id];
+      if (local && !local.alive) {
+        this.label("被击毁", WIDTH / 2, HEIGHT * 0.36,
+                   { size: 34, color: "#ff8a6b", align: "center", baseline: "middle" });
+        this.label(`${Math.max(0.1, local.respawn).toFixed(1)}s 后重生`,
+                   WIDTH / 2, HEIGHT * 0.36 + 34,
+                   { size: 18, color: "#ffd2c4", align: "center", baseline: "middle" });
+      }
+
+      if (this.lan.winner) {
+        const winner = this.lan.byId[this.lan.winner];
+        if (winner) {
+          this.label(`${winner.name} 获胜`, WIDTH / 2, HEIGHT * 0.5,
+                     { size: 42, color: "#ffe36b", align: "center", baseline: "middle" });
+        }
+      }
+    }
+
     drawHud() {
+      if (this.lan.active) {
+        this.drawLanHud();
+        return;
+      }
       const ctx = this.ctx;
       ctx.fillStyle = "#10201a";
       ctx.fillRect(16, 16, 262, 112);
@@ -2397,6 +3228,15 @@
         this.label(instructions, WIDTH / 2, HEIGHT - 24,
                    { size: 13, color: "#f4f2d5", align: "center", baseline: "middle" });
       }
+      if (this.touch_mode) {
+        this.label("手指拖动画面 转视角 · 双击回正",
+                   WIDTH / 2, HEIGHT - 24,
+                   { size: 12, color: "#f4f2d5", align: "center", baseline: "middle" });
+      } else {
+        this.label("右键拖动 转视角 · C 回正",
+                   WIDTH / 2, HEIGHT - 46,
+                   { size: 11, color: "#b9cfc2", align: "center", baseline: "middle" });
+      }
 
       ctx.strokeStyle = "#f5f1d5";
       ctx.lineWidth = 2;
@@ -2449,6 +3289,358 @@
       this.drawWorld();
       this.raf = requestAnimationFrame((nextNow) => this.tick(nextNow));
     }
+  }
+
+  function setupLanUI(game) {
+    const lanPage = location.pathname === "/" ||
+      new URLSearchParams(location.search).get("lan") === "1";
+    if (!lanPage) return;
+
+    const card = document.getElementById("mode-lan");
+    const modeSelect = document.getElementById("mode-select");
+    const lobby = document.getElementById("lan-lobby");
+    const resultOverlay = document.getElementById("lan-result");
+    const joinArea = document.getElementById("lan-join-area");
+    const room = document.getElementById("lan-room");
+    const playersBox = document.getElementById("lan-players");
+    const startBtn = document.getElementById("lan-start");
+    const waitBtn = document.getElementById("lan-wait");
+    const statusEl = document.getElementById("lan-status");
+    const errorEl = document.getElementById("lan-error");
+    const joinBtn = document.getElementById("lan-join");
+    const nameInput = document.getElementById("lan-name");
+    const againBtn = document.getElementById("lan-again");
+    const waitResult = document.getElementById("lan-wait-result");
+    const exitBtn = document.getElementById("lan-exit");
+    const backBtn = document.getElementById("lan-back");
+    const kbChip = document.getElementById("lan-kb");
+    const touchChip = document.getElementById("lan-touch");
+    const winnerEl = document.getElementById("lan-winner");
+
+    card.hidden = false;
+
+    const touchDevice =
+      /Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(navigator.userAgent) ||
+      window.matchMedia("(pointer: coarse)").matches ||
+      navigator.maxTouchPoints > 0 ||
+      "ontouchstart" in window;
+
+    let control = touchDevice ? "touch" : "keyboard";
+
+    const session = {
+      id: null,
+      you: null,
+      players: [],
+      status: "lobby",
+      joined: false,
+      stateSeq: -1,
+      timer: null,
+      pollBusy: false,
+      postBusy: false,
+      inputBusy: false,
+      lastPoll: 0,
+      lastPost: 0,
+      lastInput: 0,
+      control,
+      showResult: (id) => showResult(id),
+    };
+    game.lan.session = session;
+
+    function setControl(mode) {
+      control = mode;
+      session.control = mode;
+      kbChip.classList.toggle("active", mode === "keyboard");
+      touchChip.classList.toggle("active", mode === "touch");
+    }
+    setControl(control);
+
+    function showError(message) {
+      errorEl.textContent = message || "";
+    }
+
+    function friendlyError(error) {
+      if (error instanceof TypeError) {
+        return "连不上联机服务器。请先运行 python3 tank_lan_server.py，并用终端显示的 http://电脑IP:8000/ 打开游戏。";
+      }
+      return error.message || String(error);
+    }
+
+    async function lanPost(path, body) {
+      const response = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      let data = {};
+      try { data = await response.json(); } catch (error) { /* ignore */ }
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      return data;
+    }
+
+    function renderLobby() {
+      if (!session.joined) {
+        statusEl.textContent = "同一 Wi-Fi · 2～4 人 · 先到 10 杀";
+        joinArea.classList.remove("hidden");
+        room.classList.add("hidden");
+        startBtn.classList.add("hidden");
+        waitBtn.classList.add("hidden");
+        return;
+      }
+      joinArea.classList.add("hidden");
+      room.classList.remove("hidden");
+      playersBox.innerHTML = "";
+      for (const player of session.players) {
+        const row = document.createElement("div");
+        row.className = "lan-player";
+        const dot = document.createElement("span");
+        dot.className = "lan-dot";
+        dot.style.background = player.color;
+        const name = document.createElement("span");
+        name.className = "lan-name";
+        name.textContent = player.name;
+        row.append(dot, name);
+        if (player.id === session.id) {
+          const me = document.createElement("span");
+          me.className = "lan-me";
+          me.textContent = "我";
+          row.append(me);
+        }
+        if (player.host) {
+          const host = document.createElement("span");
+          host.className = "lan-host";
+          host.textContent = "房主";
+          row.append(host);
+        }
+        playersBox.append(row);
+      }
+      statusEl.textContent = `房间 ${session.players.length}/4 · ` +
+        (session.status === "running" ? "战斗进行中" : "至少 2 人开始");
+      const isHost = !!(session.you && session.you.host);
+      const inLobby = session.status === "lobby";
+      startBtn.classList.toggle("hidden", !(isHost && inLobby));
+      startBtn.disabled = session.players.length < 2;
+      waitBtn.classList.toggle("hidden", !(!isHost && inLobby));
+    }
+
+    function showResult(winnerId) {
+      const winner = session.players.find((player) => player.id === winnerId) ||
+        game.lan.byId[winnerId];
+      if (!winner) return;
+      winnerEl.textContent = `${winner.name} 获胜`;
+      resultOverlay.classList.remove("hidden");
+      lobby.classList.add("hidden");
+      const isHost = !!(session.you && session.you.host);
+      againBtn.classList.toggle("hidden", !isHost);
+      waitResult.classList.toggle("hidden", isHost);
+    }
+
+    function beginMatch() {
+      if (game.lan.active) return;
+      game.lan.control = session.control;
+      game.lan.session = session;
+      if (session.you.host) {
+        game.beginLanMatch("host", session.you, session.players);
+      } else {
+        game.beginLanMatch("client", session.you, session.players);
+      }
+      game.menu_open = false;
+      lobby.classList.add("hidden");
+      modeSelect.classList.add("hidden");
+      resultOverlay.classList.add("hidden");
+      session.stateSeq = -1;
+    }
+
+    function backToLobby() {
+      game.lan.active = false;
+      game.lan.winner = null;
+      game.menu_open = true;
+      game.keys.clear();
+      game.touch.drive = 0.0;
+      game.touch.turn = 0.0;
+      document.body.classList.remove("lan", "touch");
+      game.touch_mode = false;
+      resultOverlay.classList.add("hidden");
+      lobby.classList.remove("hidden");
+      modeSelect.classList.add("hidden");
+      session.stateSeq = -1;
+      renderLobby();
+    }
+
+    async function joinRoom() {
+      if (session.joined) return;
+      showError("");
+      joinBtn.disabled = true;
+      try {
+        const name = nameInput.value.trim();
+        const data = await lanPost("/api/join", { name });
+        session.id = data.you.id;
+        session.you = data.you;
+        session.players = data.players;
+        session.status = data.status;
+        session.joined = true;
+        session.stateSeq = -1;
+        room.classList.remove("hidden");
+        renderLobby();
+        if (!session.timer) session.timer = setInterval(netTick, 50);
+      } catch (error) {
+        showError(friendlyError(error));
+        joinBtn.disabled = false;
+      }
+    }
+
+    async function startMatch() {
+      if (!session.you || !session.you.host) return;
+      showError("");
+      try {
+        await lanPost("/api/start", { id: session.id });
+        beginMatch();
+      } catch (error) {
+        showError(friendlyError(error));
+      }
+    }
+
+    async function resetMatch() {
+      if (!session.you || !session.you.host) return;
+      try {
+        await lanPost("/api/reset", { id: session.id });
+        backToLobby();
+      } catch (error) {
+        showError(friendlyError(error));
+      }
+    }
+
+    async function leaveRoom() {
+      try {
+        if (session.id) await lanPost("/api/leave", { id: session.id });
+      } catch (error) { /* ignore */ }
+      location.reload();
+    }
+
+    async function pollRoom() {
+      if (session.pollBusy || !session.id) return;
+      session.pollBusy = true;
+      try {
+        const data = await lanPost("/api/poll", {
+          id: session.id,
+          state_seq: session.stateSeq,
+        });
+        session.you = data.you;
+        session.players = data.players;
+        session.status = data.status;
+        if (data.status === "running") {
+          if (!game.lan.active) beginMatch();
+          if (game.lan.active) {
+            if (session.you.host) {
+              game.lan.remoteInputs = data.inputs || {};
+              const ids = new Set(session.players.map((player) => player.id));
+              game.lan.players = game.lan.players.filter((player) => ids.has(player.id));
+              game.lan.byId = {};
+              for (const player of game.lan.players) game.lan.byId[player.id] = player;
+              for (const info of session.players) {
+                const player = game.lan.byId[info.id];
+                if (player) {
+                  player.name = info.name;
+                  player.color = info.color;
+                }
+              }
+            } else if (data.state) {
+              game.applyLanState(data.state);
+              session.stateSeq = data.state_seq;
+              if (game.lan.winner) showResult(game.lan.winner);
+            }
+          }
+        } else {
+          if (game.lan.active) {
+            backToLobby();
+          } else if (!resultOverlay.classList.contains("hidden")) {
+            resultOverlay.classList.add("hidden");
+            lobby.classList.remove("hidden");
+          }
+        }
+        renderLobby();
+      } catch (error) {
+        if (String(error.message).includes("不在房间")) {
+          session.joined = false;
+          room.classList.add("hidden");
+          joinArea.classList.remove("hidden");
+          joinBtn.disabled = false;
+        }
+        showError(friendlyError(error));
+      } finally {
+        session.pollBusy = false;
+      }
+    }
+
+    async function postState() {
+      if (session.postBusy || !game.lan.active || game.lan.role !== "host") return;
+      session.postBusy = true;
+      try {
+        await lanPost("/api/state", {
+          id: session.id,
+          state: game.buildLanState(),
+        });
+      } catch (error) { /* keep trying */ } finally {
+        session.postBusy = false;
+      }
+    }
+
+    async function sendInput() {
+      if (session.inputBusy || !game.lan.active || game.lan.role !== "client") return;
+      session.inputBusy = true;
+      try {
+        await lanPost("/api/input", {
+          id: session.id,
+          input: game.lanLocalInput(),
+        });
+      } catch (error) { /* keep trying */ } finally {
+        session.inputBusy = false;
+      }
+    }
+
+    function netTick() {
+      if (!session.id) return;
+      const now = performance.now();
+      const interval = (session.status === "running" && game.lan.active) ? 50 : 400;
+      if (now - session.lastPoll >= interval) {
+        session.lastPoll = now;
+        pollRoom();
+      }
+      if (game.lan.active) {
+        if (game.lan.role === "host" && now - session.lastPost >= 50) {
+          session.lastPost = now;
+          postState();
+        } else if (game.lan.role === "client" && now - session.lastInput >= 50) {
+          session.lastInput = now;
+          sendInput();
+        }
+      }
+    }
+
+    card.addEventListener("click", () => {
+      modeSelect.classList.add("hidden");
+      lobby.classList.remove("hidden");
+      game.menu_open = true;
+      showError("");
+      renderLobby();
+    });
+
+    kbChip.addEventListener("click", () => setControl("keyboard"));
+    touchChip.addEventListener("click", () => setControl("touch"));
+    joinBtn.addEventListener("click", joinRoom);
+    startBtn.addEventListener("click", startMatch);
+    againBtn.addEventListener("click", resetMatch);
+    exitBtn.addEventListener("click", leaveRoom);
+    backBtn.addEventListener("click", () => {
+      if (session.joined) {
+        leaveRoom();
+      } else {
+        lobby.classList.add("hidden");
+        modeSelect.classList.remove("hidden");
+      }
+    });
+    nameInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") joinRoom();
+    });
   }
 
   function setupTouchControls(game) {
@@ -2619,6 +3811,7 @@
   const game = new TankGame(canvas);
   window.game = game;
   setupTouchControls(game);
+  setupLanUI(game);
 })();
 </script>
 </body>

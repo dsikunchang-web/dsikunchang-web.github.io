@@ -931,7 +931,9 @@
       this.auto_target = null;
       this.message = this.auto_mode
         ? "自动战斗 开启：自动索敌 / 开火 / 闪避"
-        : "自动战斗 关闭：炮塔与开火交给你";
+        : (this.player.flying
+            ? "自动战斗 关闭：飞行中不再自动开火"
+            : "自动战斗 关闭：炮塔与开火交给你");
       this.message_timer = 1.8;
     }
 
@@ -1551,7 +1553,7 @@
                                 0.0, FLY_MAX_ALT);
 
         player.reload = Math.max(0.0, player.reload - dt);
-        const target = this.findNearestEnemy();
+        const target = this.auto_mode ? this.findNearestEnemy() : null;
         this.auto_target = target;
         if (target) {
           const desired = Math.atan2(target.x - player.x, target.z - player.z);
@@ -3333,7 +3335,9 @@
       if (this.touch_mode) {
         instructions = "";
       } else if (this.player.flying) {
-        instructions = "飞行中: W/S 前后   A/D 转向   SPACE 上升   SHIFT 下降   炮塔自动索敌开火   F 落地";
+        instructions = this.auto_mode
+          ? "飞行中: W/S 前后   A/D 转向   SPACE 上升   SHIFT 下降   炮塔自动索敌开火   F 落地"
+          : "飞行中: W/S 前后   A/D 转向   SPACE 上升   SHIFT 下降   自动开火已关（落地后空格开火）   F 落地";
       } else if (this.auto_mode) {
         instructions = "W/S 驾驶   A/D 转向   自动索敌/开火/闪避中   T 手动   Y 天气   F 起飞   P 暂停";
       } else {

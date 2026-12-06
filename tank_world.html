@@ -919,7 +919,9 @@
     toggleFlight() {
       if (this.game_over) return;
       this.player.flying = !this.player.flying;
-      this.message = this.player.flying ? "飞行模式 开启" : "飞行模式 关闭";
+      this.message = this.player.flying
+        ? "飞行模式 开启：飞高后地面敌人打不到你"
+        : "飞行模式 关闭";
       this.message_timer = 1.4;
     }
 
@@ -1636,7 +1638,7 @@
                          Math.random() * 0.45;
         }
 
-        if (distance < enemy.radius + player.radius && player.altitude < 1.5) {
+        if (distance < enemy.radius + player.radius && player.altitude < 0.5) {
           player.health -= 1;
           this.makeParticles(player.x, 0.8, player.z, "#ff743d", 18);
           enemy.health = 0;
@@ -1713,6 +1715,8 @@
 
           const targets = bullet.owner === "player" ? this.enemies : [this.player];
           for (const tank of targets) {
+            // 飞在空中时，地面敌人的子弹打不到
+            if (tank === this.player && (this.player.altitude || 0.0) > 1.25) continue;
             if (Math.hypot(bullet.x - tank.x, bullet.z - tank.z) < tank.radius) {
               tank.health -= 1;
               this.makeParticles(bullet.x, 0.9, bullet.z, "#ff6b35", 16);
